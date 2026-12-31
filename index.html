@@ -2,7 +2,12 @@
 <html lang="fr" class="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Anat3D" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="theme-color" content="#0c1018" />
   <title>Visionneuse 3D Anatomique &amp; Préparation Impression 3D</title>
 
   <!-- Tailwind CSS -->
@@ -41,15 +46,35 @@
   <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
 
   <style>
-    * { box-sizing: border-box; }
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
     html, body {
       margin: 0;
       padding: 0;
       width: 100%;
       height: 100%;
+      height: 100dvh;
       overflow: hidden;
-      font-family: 'Inter', system-ui, sans-serif;
+      overscroll-behavior: none;
+      -webkit-touch-callout: none;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
     }
+
+    #webgl-canvas,
+    #webgl-canvas canvas {
+      touch-action: none;
+      -webkit-user-select: none;
+      user-select: none;
+    }
+
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+    .pt-safe { padding-top: max(0.5rem, env(safe-area-inset-top)); }
+    .pb-safe { padding-bottom: max(0.75rem, env(safe-area-inset-bottom)); }
+    .bottom-safe { bottom: max(0.75rem, env(safe-area-inset-bottom)); }
 
     ::-webkit-scrollbar { width: 6px; height: 6px; }
     ::-webkit-scrollbar-track { background: transparent; }
@@ -76,6 +101,79 @@
       box-shadow: 0 0 0 1px rgba(34, 211, 238, 0.5);
     }
 
+    /* Poignées agrandies automatiquement sur écrans tactiles (iPhone / iPad) */
+    @media (pointer: coarse) {
+      input[type="range"] { height: 7px; }
+      input[type="range"]::-webkit-slider-thumb {
+        width: 22px;
+        height: 22px;
+        border-width: 2.5px;
+      }
+    }
+
+    /* Tiroir inférieur coulissant (Bottom Sheet) sur iPhone / mobile (< 768px) */
+    @media (max-width: 767px) {
+      #sidebar {
+        position: fixed !important;
+        left: 0 !important;
+        right: 0 !important;
+        bottom: 0 !important;
+        top: auto !important;
+        width: 100% !important;
+        height: 52dvh !important;
+        max-height: calc(100dvh - env(safe-area-inset-top) - 3.75rem) !important;
+        display: flex !important;
+        flex-direction: column !important;
+        overflow: hidden !important;
+        border-right: none !important;
+        border-top: 1px solid rgba(51, 65, 85, 0.95);
+        border-top-left-radius: 1.25rem;
+        border-top-right-radius: 1.25rem;
+        box-shadow: 0 -14px 40px rgba(0, 0, 0, 0.65);
+        z-index: 35;
+        transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1), height 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+        will-change: transform, height;
+      }
+      #sidebar[data-sheet-state="closed"] {
+        height: 52dvh !important;
+        transform: translateY(106%) !important;
+        pointer-events: none !important;
+      }
+      #sidebar[data-sheet-state="half"] {
+        height: 52dvh !important;
+        transform: translateY(0%) !important;
+        pointer-events: auto !important;
+      }
+      #sidebar[data-sheet-state="full"] {
+        height: 82dvh !important;
+        transform: translateY(0%) !important;
+        pointer-events: auto !important;
+      }
+      #sidebar.sheet-dragging {
+        transition: none !important;
+      }
+      #sidebar-scroll {
+        flex: 1 1 0% !important;
+        min-height: 0 !important;
+        overflow-y: auto !important;
+        -webkit-overflow-scrolling: touch;
+        touch-action: pan-y;
+        overscroll-behavior-y: contain;
+        padding-bottom: calc(5.5rem + env(safe-area-inset-bottom)) !important;
+      }
+      .mobile-tab-hidden {
+        display: none !important;
+      }
+    }
+
+    /* Sur iPhone (portrait et paysage), supprime totalement le cadre inférieur pour libérer la vue 3D */
+    body.is-iphone #bottom-views-bar {
+      display: none !important;
+    }
+    body.is-iphone #selected-region-hud {
+      bottom: max(0.75rem, env(safe-area-inset-bottom)) !important;
+    }
+
     .cursor-ruler canvas { cursor: crosshair !important; }
     .cursor-grab-piece canvas { cursor: grab !important; }
     .cursor-grabbing-piece canvas { cursor: grabbing !important; }
@@ -87,7 +185,7 @@
     }
   </style>
 </head>
-<body class="bg-obs-950 text-slate-100 select-none flex flex-col h-screen w-screen overflow-hidden">
+<body class="bg-obs-950 text-slate-100 select-none flex flex-col h-[100dvh] w-screen overflow-hidden">
 
   <!-- Overlay Drag & Drop plein écran -->
   <div id="drop-overlay" class="fixed inset-0 z-50 hidden items-center justify-center bg-cyan-950/85 backdrop-blur-sm border-4 border-dashed border-cyan-400 pointer-events-none">
@@ -95,22 +193,22 @@
       <svg class="w-16 h-16 mx-auto mb-3 text-cyan-400 animate-bounce" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
         <path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5" />
       </svg>
-      <p class="text-lg font-bold text-white">Relâchez pour importer vos fichiers .OBJ</p>
-      <p class="text-xs text-slate-300 mt-1.5">Formats supportés : v X Y Z R G B A, v X Y Z R G B, v X Y Z • Alignement spatial strict</p>
+      <p class="text-lg font-bold text-white">Relâchez pour importer vos fichiers .OBJ ou .ZIP</p>
+      <p class="text-xs text-slate-300 mt-1.5">Formats supportés : .obj (v X Y Z R G B A / RGB / XYZ) &amp; archives .zip • Alignement spatial strict</p>
     </div>
   </div>
 
   <!-- Conteneur Toast -->
-  <div id="toast-container" class="fixed top-16 right-4 z-50 flex flex-col gap-2 pointer-events-none max-w-sm"></div>
+  <div id="toast-container" class="fixed top-16 right-3 sm:right-4 z-50 flex flex-col gap-2 pointer-events-none max-w-[calc(100vw-1.5rem)] sm:max-w-sm"></div>
 
-  <!-- Input fichier caché -->
-  <input type="file" id="file-input" accept=".obj,text/plain,*/*" multiple class="hidden" />
+  <!-- Input fichier caché (OBJ + archives ZIP pratiques sur iPhone/iPad) -->
+  <input type="file" id="file-input" accept=".obj,.zip,application/zip,application/x-zip-compressed,text/plain,*/*" multiple class="hidden" />
 
   <!-- ================= BARRE SUPÉRIEURE ================= -->
-  <header class="shrink-0 bg-obs-900 border-b border-slate-800 px-3 sm:px-4 py-2 flex items-center justify-between gap-2 z-30">
+  <header class="shrink-0 bg-obs-900 border-b border-slate-800 px-2.5 sm:px-4 pt-safe pb-2 flex items-center justify-between gap-1.5 sm:gap-2 z-30">
     <!-- Logo & Titre -->
-    <div class="flex items-center gap-2.5 min-w-0">
-      <button id="btn-toggle-sidebar" title="Afficher/Masquer le panneau latéral" class="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors">
+    <div class="flex items-center gap-2 min-w-0">
+      <button id="btn-toggle-sidebar" title="Afficher/Masquer le menu et les outils" class="p-2 md:p-1.5 rounded-lg bg-obs-800/80 md:bg-transparent border border-slate-700/70 md:border-transparent text-slate-200 hover:text-white hover:bg-slate-800 transition-colors">
         <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25h16.5" />
         </svg>
@@ -121,30 +219,33 @@
         </svg>
       </div>
       <div class="hidden md:block min-w-0">
-        <h1 class="text-xs font-bold tracking-tight text-white truncate">Visionneuse 3D Anatomique &amp; Impression 3D</h1>
+        <div class="flex items-center gap-1.5">
+          <h1 class="text-xs font-bold tracking-tight text-white truncate">Visionneuse 3D Anatomique &amp; Impression 3D</h1>
+          <span id="platform-badge" class="px-1.5 py-0.5 rounded bg-slate-800 text-[9px] font-mono text-slate-400 border border-slate-700/80 shrink-0">macOS / Web</span>
+        </div>
         <p class="text-[10px] text-slate-400 truncate">Volumes pleins (mm³) • Coupes Scanner 3D • Impression 3D</p>
       </div>
     </div>
 
     <!-- 2 Modes Principaux -->
-    <nav class="flex items-center p-1 rounded-xl bg-obs-950 border border-slate-800 gap-1">
-      <button id="mode-btn-3d" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-obs-800 text-cyan-400 shadow transition-all">
+    <nav class="flex items-center p-1 rounded-xl bg-obs-950 border border-slate-800 gap-1 shrink-0">
+      <button id="mode-btn-3d" class="px-2.5 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold bg-obs-800 text-cyan-400 shadow transition-all">
         Vue 3D
       </button>
-      <button id="mode-btn-print" class="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-400 hover:text-slate-200 transition-all">
+      <button id="mode-btn-print" class="px-2.5 sm:px-3 py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold text-slate-400 hover:text-slate-200 transition-all">
         Impression 3D
       </button>
     </nav>
 
     <!-- Actions rapides droite -->
-    <div class="flex items-center gap-1.5">
+    <div class="flex items-center gap-1.5 shrink-0">
       <button id="btn-top-import" class="px-2.5 py-1.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold text-xs transition-colors flex items-center gap-1.5 shadow-sm">
         <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
         </svg>
-        <span class="hidden sm:inline">Ajouter .OBJ</span>
+        <span class="hidden sm:inline">Ajouter .OBJ / .ZIP</span>
       </button>
-      <button id="btn-screenshot" title="Capture d'écran PNG" class="px-2.5 py-1.5 rounded-lg bg-obs-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-medium flex items-center gap-1 transition-colors">
+      <button id="btn-screenshot" title="Capture d'écran PNG" class="px-2 sm:px-2.5 py-1.5 rounded-lg bg-obs-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-medium flex items-center gap-1 transition-colors">
         <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" d="M6.827 6.175A2.31 2.31 0 015.186 7.23c-.38.054-.757.112-1.134.175C2.999 7.58 2.25 8.507 2.25 9.574V18a2.25 2.25 0 002.25 2.25h15A2.25 2.25 0 0021.75 18V9.574c0-1.067-.75-1.994-1.802-2.169a47.865 47.865 0 00-1.134-.175 2.31 2.31 0 01-1.64-1.055l-.822-1.316a2.192 2.192 0 00-1.736-1.039 48.774 48.774 0 00-5.232 0 2.192 2.192 0 00-1.736 1.039l-.821 1.316z" />
           <path stroke-linecap="round" stroke-linejoin="round" d="M16.5 12.75a4.5 4.5 0 11-9 0 4.5 4.5 0 019 0z" />
@@ -157,10 +258,31 @@
   <!-- ================= CORPS PRINCIPAL ================= -->
   <div class="flex-1 flex overflow-hidden relative">
 
-    <!-- PANNEAU LATÉRAL GAUCHE -->
-    <aside id="sidebar" class="z-20 w-full sm:w-[375px] h-full flex flex-col bg-obs-900/95 backdrop-blur-md border-r border-slate-800 shadow-2xl transition-all duration-300 shrink-0 absolute sm:relative left-0 top-0">
+    <!-- PANNEAU LATÉRAL (macOS) / TIROIR INFÉRIEUR COULISSANT (iPhone / Safari iOS) -->
+    <aside id="sidebar" data-sheet-state="closed" class="z-20 w-full md:w-[375px] md:h-full flex flex-col bg-obs-900/95 backdrop-blur-md md:border-r border-slate-800 shadow-2xl shrink-0 md:relative overflow-hidden">
 
-      <div class="flex-1 overflow-y-auto px-3.5 py-3 space-y-3.5">
+      <!-- Poignée tactile du tiroir inférieur (affichée uniquement sur mobile / iPhone) -->
+      <div id="sheet-handle-bar" class="md:hidden shrink-0 px-3.5 pt-2 pb-2 border-b border-slate-800/90 flex flex-col items-center gap-1.5 touch-none cursor-grab">
+        <div class="w-11 h-1.5 rounded-full bg-slate-600"></div>
+        <div class="w-full flex items-center justify-between gap-2">
+          <span id="sheet-title-label" class="text-[11px] font-semibold uppercase tracking-wider text-cyan-300">Régions &amp; Outils 3D</span>
+          <div class="flex items-center gap-1.5">
+            <button id="btn-sheet-size" type="button" class="px-2 py-1 rounded-lg bg-slate-800 text-[10px] font-semibold text-slate-200 border border-slate-700">
+              Agrandir
+            </button>
+            <button id="btn-sheet-close" type="button" title="Fermer le tiroir" class="p-1 rounded-lg bg-slate-800 text-slate-300 hover:text-white border border-slate-700">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+              </svg>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Barre d'onglets rapides du tiroir mobile (accès direct sans défilement infini sur iPhone) -->
+      <div id="mobile-sheet-tabs" class="md:hidden shrink-0 px-3 py-2 border-b border-slate-800/80 bg-obs-950/60 flex items-center gap-1.5 overflow-x-auto no-scrollbar"></div>
+
+      <div id="sidebar-scroll" class="flex-1 min-h-0 overflow-y-auto px-3.5 py-3 pb-safe space-y-3.5">
 
         <!-- ========== CONTENU SIDEBAR : VUE 3D ========== -->
         <div id="sidebar-viz-section" class="space-y-3.5">
@@ -383,17 +505,17 @@
                   <div class="space-y-0.5">
                     <div class="flex items-center justify-between text-[10px]">
                       <span class="text-slate-300">Intensité</span>
-                      <span id="light-intensity-val" class="font-mono text-cyan-300 font-semibold">100 %</span>
+                      <span id="light-intensity-val" class="font-mono text-cyan-300 font-semibold">80 %</span>
                     </div>
-                    <input type="range" id="light-intensity-slider" min="40" max="180" value="100" step="5" class="w-full" />
+                    <input type="range" id="light-intensity-slider" min="40" max="180" value="80" step="5" class="w-full" />
                   </div>
 
                   <div class="space-y-0.5">
                     <div class="flex items-center justify-between text-[10px]">
                       <span class="text-slate-300">Ambiante</span>
-                      <span id="light-ambient-val" class="font-mono text-cyan-300 font-semibold">50 %</span>
+                      <span id="light-ambient-val" class="font-mono text-cyan-300 font-semibold">16 %</span>
                     </div>
-                    <input type="range" id="light-ambient-slider" min="0" max="100" value="50" step="2" class="w-full" />
+                    <input type="range" id="light-ambient-slider" min="0" max="100" value="16" step="2" class="w-full" />
                   </div>
                 </div>
               </div>
@@ -403,27 +525,49 @@
                 <div class="space-y-0.5">
                   <div class="flex items-center justify-between text-[10px]">
                     <span class="text-slate-300">Reflets (Vernis / Spéculaire)</span>
-                    <span id="light-specular-val" class="font-mono text-cyan-300 font-semibold">50 %</span>
+                    <span id="light-specular-val" class="font-mono text-cyan-300 font-semibold">34 %</span>
                   </div>
-                  <input type="range" id="light-specular-slider" min="0" max="100" value="50" step="2" class="w-full" />
+                  <input type="range" id="light-specular-slider" min="0" max="100" value="34" step="2" class="w-full" />
                 </div>
 
                 <div class="space-y-0.5">
                   <div class="flex items-center justify-between text-[10px]">
                     <span class="text-slate-300">Brillance (Netteté des reflets)</span>
-                    <span id="light-gloss-val" class="font-mono text-cyan-300 font-semibold">68 %</span>
+                    <span id="light-gloss-val" class="font-mono text-cyan-300 font-semibold">36 %</span>
                   </div>
-                  <input type="range" id="light-gloss-slider" min="0" max="100" value="68" step="2" class="w-full" />
+                  <input type="range" id="light-gloss-slider" min="0" max="100" value="36" step="2" class="w-full" />
                 </div>
 
                 <div class="space-y-0.5">
                   <div class="flex items-center justify-between text-[10px]">
                     <span class="text-slate-300">Contour lumineux (Rim)</span>
-                    <span id="light-rim-val" class="font-mono text-cyan-300 font-semibold">40 %</span>
+                    <span id="light-rim-val" class="font-mono text-cyan-300 font-semibold">36 %</span>
                   </div>
-                  <input type="range" id="light-rim-slider" min="0" max="100" value="40" step="2" class="w-full" />
+                  <input type="range" id="light-rim-slider" min="0" max="100" value="36" step="2" class="w-full" />
                 </div>
               </div>
+            </div>
+          </section>
+
+          <!-- 5. Vues anatomiques & Outils (accessible dans le tiroir sur iPhone sans encombrer la vue 3D) -->
+          <section id="mobile-views-section" class="md:hidden p-3 rounded-xl bg-obs-850/80 border border-slate-800 space-y-2.5">
+            <h2 class="text-[11px] font-semibold uppercase tracking-wider text-slate-200">Vues anatomiques</h2>
+            <div class="grid grid-cols-2 gap-1.5">
+              <button type="button" data-view="anterieure" class="btn-view py-2 px-2.5 rounded-lg bg-obs-900 border border-slate-700/80 text-xs font-medium text-slate-200 active:bg-cyan-500/20 active:text-cyan-300">Antérieure</button>
+              <button type="button" data-view="posterieure" class="btn-view py-2 px-2.5 rounded-lg bg-obs-900 border border-slate-700/80 text-xs font-medium text-slate-200 active:bg-cyan-500/20 active:text-cyan-300">Postérieure</button>
+              <button type="button" data-view="laterale_d" class="btn-view py-2 px-2.5 rounded-lg bg-obs-900 border border-slate-700/80 text-xs font-medium text-slate-200 active:bg-cyan-500/20 active:text-cyan-300">Latérale D</button>
+              <button type="button" data-view="laterale_g" class="btn-view py-2 px-2.5 rounded-lg bg-obs-900 border border-slate-700/80 text-xs font-medium text-slate-200 active:bg-cyan-500/20 active:text-cyan-300">Latérale G</button>
+              <button type="button" data-view="superieure" class="btn-view py-2 px-2.5 rounded-lg bg-obs-900 border border-slate-700/80 text-xs font-medium text-slate-200 active:bg-cyan-500/20 active:text-cyan-300">Supérieure</button>
+              <button type="button" data-view="inferieure" class="btn-view py-2 px-2.5 rounded-lg bg-obs-900 border border-slate-700/80 text-xs font-medium text-slate-200 active:bg-cyan-500/20 active:text-cyan-300">Inférieure</button>
+              <button type="button" data-view="iso" class="btn-view col-span-2 py-2 px-2.5 rounded-lg bg-cyan-500/15 border border-cyan-500/35 text-xs font-semibold text-cyan-300 active:bg-cyan-500/30">Vue Isométrique</button>
+            </div>
+            <div class="grid grid-cols-2 gap-1.5 pt-2 border-t border-slate-800">
+              <button type="button" id="btn-mobile-toggle-rot-arrows" class="py-2 px-2.5 rounded-lg bg-obs-900 border border-slate-700/80 text-xs font-medium text-slate-200 flex items-center justify-center gap-1.5 transition-colors">
+                Flèches rotation
+              </button>
+              <button type="button" id="btn-mobile-ruler-mode" class="py-2 px-2.5 rounded-lg bg-obs-900 border border-slate-700/80 text-xs font-medium text-slate-200 flex items-center justify-center gap-1.5 transition-colors">
+                Règle 3D
+              </button>
             </div>
           </section>
 
@@ -433,7 +577,7 @@
         <div id="sidebar-print-section" class="hidden space-y-3.5">
 
           <!-- Plateau d'impression virtuel -->
-          <section class="p-3 rounded-xl bg-obs-850/80 border border-slate-800 space-y-2.5">
+          <section id="print-bed-section" class="p-3 rounded-xl bg-obs-850/80 border border-slate-800 space-y-2.5">
             <div class="flex items-center justify-between">
               <h2 class="text-[11px] font-semibold uppercase tracking-wider text-slate-300">Plateau d'impression</h2>
               <label class="flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer">
@@ -474,20 +618,20 @@
           </section>
 
           <!-- Placement & Échelle -->
-          <section class="p-3 rounded-xl bg-obs-850/80 border border-slate-800 space-y-2.5">
+          <section id="print-placement-section" class="p-3 rounded-xl bg-obs-850/80 border border-slate-800 space-y-2.5">
             <div class="flex items-center justify-between gap-2">
               <h2 class="text-[11px] font-semibold uppercase tracking-wider text-slate-300">Placement &amp; Manipulation</h2>
-              <span class="text-[9px] text-cyan-400 font-medium">Souris active</span>
+              <span id="print-input-badge" class="text-[9px] text-cyan-400 font-medium">Souris active</span>
             </div>
 
-            <!-- Outil de manipulation directe à la souris -->
+            <!-- Outil de manipulation directe (souris macOS ou tactile iOS) -->
             <div class="grid grid-cols-4 gap-1 p-1 rounded-lg bg-obs-950 border border-slate-800">
-              <button data-print-tool="move-xy" title="Cliquer-glisser la pièce sur le plateau (Maj + glisser = hauteur Z)" class="btn-print-tool py-1 px-1 rounded-md text-[10px] font-semibold bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 transition-all">Glisser XY</button>
-              <button data-print-tool="move-z" title="Cliquer-glisser la pièce verticalement (Z)" class="btn-print-tool py-1 px-1 rounded-md text-[10px] font-medium text-slate-400 hover:text-slate-200 border border-transparent transition-all">Hauteur Z</button>
-              <button data-print-tool="rotate" title="Cliquer-glisser la pièce pour la pivoter librement (Maj = autour de Z)" class="btn-print-tool py-1 px-1 rounded-md text-[10px] font-medium text-slate-400 hover:text-slate-200 border border-transparent transition-all">Pivoter</button>
-              <button data-print-tool="camera" title="Verrouiller la pièce pour tourner la caméra librement" class="btn-print-tool py-1 px-1 rounded-md text-[10px] font-medium text-slate-400 hover:text-slate-200 border border-transparent transition-all">Caméra</button>
+              <button data-print-tool="move-xy" title="Glisser la pièce sur le plateau (Maj + glisser = hauteur Z)" class="btn-print-tool py-1.5 sm:py-1 px-1 rounded-md text-[10px] font-semibold bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 transition-all">Glisser XY</button>
+              <button data-print-tool="move-z" title="Glisser la pièce verticalement (Z)" class="btn-print-tool py-1.5 sm:py-1 px-1 rounded-md text-[10px] font-medium text-slate-400 hover:text-slate-200 border border-transparent transition-all">Hauteur Z</button>
+              <button data-print-tool="rotate" title="Pivoter la pièce librement (Maj = autour de Z)" class="btn-print-tool py-1.5 sm:py-1 px-1 rounded-md text-[10px] font-medium text-slate-400 hover:text-slate-200 border border-transparent transition-all">Pivoter</button>
+              <button data-print-tool="camera" title="Verrouiller la pièce pour tourner la caméra librement" class="btn-print-tool py-1.5 sm:py-1 px-1 rounded-md text-[10px] font-medium text-slate-400 hover:text-slate-200 border border-transparent transition-all">Caméra</button>
             </div>
-            <p class="text-[10px] text-slate-400 leading-snug">
+            <p id="print-manip-hint" class="text-[10px] text-slate-400 leading-snug">
               Glissez directement la pièce à la souris sur le plateau (<span class="font-mono text-slate-300">Maj</span> pour la hauteur Z) ; glissez à côté pour orienter la caméra.
             </p>
 
@@ -537,7 +681,7 @@
           </section>
 
           <!-- Diagnostic & Masse PLA -->
-          <section class="p-3 rounded-xl bg-obs-850/80 border border-slate-800 space-y-2">
+          <section id="print-diag-section" class="p-3 rounded-xl bg-obs-850/80 border border-slate-800 space-y-2">
             <div class="flex items-center justify-between">
               <h2 class="text-[11px] font-semibold uppercase tracking-wider text-slate-300">Diagnostic &amp; PLA</h2>
               <span id="total-pla-mass" class="font-mono text-[11px] text-emerald-400 font-semibold">PLA : 0,0 g</span>
@@ -548,7 +692,7 @@
           </section>
 
           <!-- Exports 3D -->
-          <section class="p-3 rounded-xl bg-obs-850/80 border border-slate-800 space-y-2">
+          <section id="print-exports-section" class="p-3 rounded-xl bg-obs-850/80 border border-slate-800 space-y-2">
             <h2 class="text-[11px] font-semibold uppercase tracking-wider text-slate-300">Exports 3D</h2>
             <p class="text-[10px] text-slate-400">Régions visibles • Transformations et noms exacts appliqués.</p>
 
@@ -583,27 +727,23 @@
       <!-- Canvas WebGL -->
       <div id="webgl-canvas" class="absolute inset-0 w-full h-full"></div>
 
-      <!-- Écran d'accueil & Zone de Glisser-Déposer directe (affiché uniquement si 0 fichier chargé) -->
-      <div id="welcome-overlay" class="absolute inset-0 z-20 flex items-center justify-center p-6 pointer-events-none">
-        <div id="welcome-dropzone" class="pointer-events-auto max-w-md w-full p-7 rounded-2xl bg-obs-900/90 backdrop-blur-md border-2 border-dashed border-slate-600 hover:border-cyan-400/80 shadow-2xl text-center space-y-5 transition-all cursor-pointer">
-          <div class="w-16 h-16 mx-auto rounded-2xl bg-cyan-500/15 border border-cyan-500/35 flex items-center justify-center text-cyan-400">
-            <svg class="w-8 h-8" fill="none" stroke="currentColor" stroke-width="1.6" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5" />
-            </svg>
+      <!-- Bandeau flottant discret sur la vue 3D lorsqu'aucun fichier n'est encore chargé -->
+      <div id="welcome-overlay" class="absolute top-3.5 left-1/2 -translate-x-1/2 z-20 pointer-events-none w-[calc(100%-1.5rem)] max-w-md">
+        <div id="welcome-dropzone" class="pointer-events-auto px-3.5 py-2.5 rounded-2xl bg-obs-900/85 backdrop-blur-md border border-dashed border-cyan-500/45 hover:border-cyan-400 shadow-2xl flex items-center justify-between gap-3 transition-all cursor-pointer">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <div class="w-8 h-8 rounded-xl bg-cyan-500/15 border border-cyan-500/35 flex items-center justify-center text-cyan-400 shrink-0">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5" />
+              </svg>
+            </div>
+            <div class="min-w-0 text-left">
+              <div id="welcome-title" class="text-xs font-semibold text-white truncate">Vue 3D prête — Déposez vos .OBJ / .ZIP</div>
+              <div id="welcome-desc" class="text-[10px] text-slate-400 truncate">Alignement spatial strict • Traitement 100 % local</div>
+            </div>
           </div>
-          <div class="space-y-1.5">
-            <h2 class="text-base font-bold text-white">Glissez-déposez vos fichiers .OBJ ici</h2>
-            <p class="text-xs text-slate-400 leading-relaxed">
-              Déposez un ou plusieurs fichiers <span class="font-mono text-slate-200">.obj</span> directement dans cette fenêtre. Les intitulés exacts, les couleurs par sommet (<span class="font-mono text-slate-300">RGBA</span>) et l'alignement spatial d'origine sont strictement préservés.
-            </p>
-          </div>
-          <button id="btn-welcome-import" type="button" class="w-full py-2.5 px-4 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs transition-colors shadow-lg shadow-cyan-500/20 flex items-center justify-center gap-2">
-            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5" />
-            </svg>
-            Parcourir vos fichiers .OBJ
+          <button id="btn-welcome-import" type="button" class="shrink-0 px-3 py-1.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-[11px] transition-colors shadow-md shadow-cyan-500/20">
+            <span id="welcome-btn-label">Importer</span>
           </button>
-          <p class="text-[10px] text-slate-500">Traitement 100 % local • Volumes pleins &amp; coupes scanner 3D temps réel</p>
         </div>
       </div>
 
@@ -689,8 +829,8 @@
             </button>
           </div>
 
-          <!-- PLAN SAGITTAL (Bas-centre au-dessus des vues : quart de tour caudal/inférieur) -->
-          <div class="pointer-events-auto absolute bottom-16 left-1/2 -translate-x-1/2 flex items-center gap-1.5 px-2 py-1 rounded-xl bg-obs-900/85 backdrop-blur-md border border-rose-500/35 shadow-xl">
+          <!-- PLAN SAGITTAL (Bas-centre : quart de tour caudal/inférieur) -->
+          <div class="pointer-events-auto absolute bottom-safe md:bottom-16 left-1/2 -translate-x-1/2 flex items-center gap-1.5 px-2 py-1 rounded-xl bg-obs-900/85 backdrop-blur-md border border-rose-500/35 shadow-xl">
             <button data-axis="x" data-deg="90" title="Quart de tour — Plan Sagittal (bascule inférieure)" class="btn-std-rot p-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 border border-rose-500/30 transition-all hover:scale-105 active:scale-95">
               <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M12 5v14m0 0l-5-5m5 5l5-5" />
@@ -701,73 +841,125 @@
         </div>
 
         <!-- Bannière mode Règle 3D -->
-        <div id="ruler-banner" class="hidden pointer-events-auto absolute top-16 left-1/2 -translate-x-1/2 px-3.5 py-1.5 rounded-xl bg-amber-400/95 text-slate-950 text-xs font-semibold shadow-lg flex items-center gap-2 z-20">
-          <span>Mode Règle 3D : cliquez 2 points sur les volumes</span>
-          <button id="btn-clear-ruler" class="px-1.5 py-0.5 rounded bg-slate-950/20 hover:bg-slate-950/30 text-[10px] font-bold">Effacer</button>
+        <div id="ruler-banner" class="hidden pointer-events-auto absolute top-16 left-1/2 -translate-x-1/2 px-3.5 py-1.5 rounded-xl bg-amber-400/95 text-slate-950 text-xs font-semibold shadow-lg flex items-center gap-2 z-20 max-w-[92%]">
+          <span class="truncate">Règle 3D : touchez 2 points</span>
+          <button id="btn-clear-ruler" class="px-1.5 py-0.5 rounded bg-slate-950/20 hover:bg-slate-950/30 text-[10px] font-bold shrink-0">Effacer</button>
         </div>
 
-        <!-- Barre flottante de manipulation directe à la souris (mode Impression 3D uniquement) -->
-        <div id="print-manip-bar" class="hidden pointer-events-auto absolute top-14 left-1/2 -translate-x-1/2 flex items-center gap-1 px-2 py-1.5 rounded-xl bg-obs-900/90 backdrop-blur-md border border-cyan-500/40 shadow-2xl">
+        <!-- Curseur Scanner rapide au pouce sur le bord droit (mobile / iPhone uniquement) -->
+        <div id="mobile-scanner-dock" class="hidden md:hidden pointer-events-auto absolute right-2.5 top-1/2 -translate-y-1/2 z-20 flex flex-col items-center gap-1.5">
+          <!-- Bouton pilule compact lorsque replié -->
+          <button id="btn-mobile-scanner-open" type="button" class="px-2 py-2.5 rounded-xl bg-obs-900/90 backdrop-blur-md border border-cyan-500/45 text-cyan-300 shadow-xl flex flex-col items-center gap-1">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 6.75h16.5M3.75 12h16.5M12 17.25h8.25" />
+            </svg>
+            <span class="text-[9px] font-bold tracking-tight">Coupe</span>
+          </button>
+
+          <!-- Rail vertical tactile déplié -->
+          <div id="mobile-scanner-panel" class="hidden flex-col items-center gap-2 p-2 rounded-2xl bg-obs-900/92 backdrop-blur-md border border-cyan-500/45 shadow-2xl w-12">
+            <button id="btn-mobile-scanner-axis" type="button" title="Changer d'axe de coupe (Z / Y / X)" class="w-8 h-7 rounded-lg bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 font-mono text-[11px] font-bold">Z</button>
+            <div id="mobile-scanner-val" class="font-mono text-[9px] text-white font-semibold leading-none text-center">0</div>
+            <div id="mobile-scanner-track" class="relative w-7 h-36 rounded-full bg-obs-950 border border-slate-700/90 flex items-center justify-center touch-none cursor-pointer">
+              <div id="mobile-scanner-fill" class="absolute bottom-1 w-1.5 rounded-full bg-cyan-400/80 pointer-events-none" style="height:50%"></div>
+              <div id="mobile-scanner-thumb" class="absolute left-1/2 -translate-x-1/2 translate-y-1/2 w-5 h-5 rounded-full bg-cyan-400 border-2 border-obs-950 shadow-[0_0_8px_rgba(34,211,238,0.85)] pointer-events-none" style="bottom:50%"></div>
+            </div>
+            <button id="btn-mobile-scanner-align" type="button" title="Aligner caméra en vue scanner" class="w-8 h-7 rounded-lg bg-slate-800 text-cyan-300 border border-slate-700 text-[9px] font-bold">Vue</button>
+            <button id="btn-mobile-scanner-close" type="button" title="Replier le curseur scanner" class="w-8 h-6 rounded-lg bg-slate-800/80 text-slate-400 text-[10px] font-bold">×</button>
+          </div>
+        </div>
+
+        <!-- Barre flottante de manipulation directe (mode Impression 3D uniquement) -->
+        <div id="print-manip-bar" class="hidden pointer-events-auto absolute top-3 sm:top-14 left-1/2 -translate-x-1/2 max-w-[95%] overflow-x-auto no-scrollbar flex items-center gap-1 px-2 py-1.5 rounded-xl bg-obs-900/90 backdrop-blur-md border border-cyan-500/40 shadow-2xl whitespace-nowrap z-20">
           <span class="hidden md:inline text-[10px] font-semibold text-slate-400 px-1.5">Pièce :</span>
-          <button data-print-tool="move-xy" title="Glisser la pièce sur le plateau (Maj + glisser = hauteur Z)" class="btn-print-tool-hud px-2 py-1 rounded-lg text-[11px] font-semibold bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 transition-all flex items-center gap-1">
+          <button data-print-tool="move-xy" title="Glisser la pièce sur le plateau (Maj + glisser = hauteur Z)" class="btn-print-tool-hud px-2 py-1 rounded-lg text-[11px] font-semibold bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 transition-all flex items-center gap-1 shrink-0">
             <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" d="M12 3v18m0-18l-3 3m3-3l3 3m-3 15l-3-3m3 3l3-3M3 12h18m-18 0l3-3m-3 3l3 3m15-3l-3-3m3 3l-3 3" />
             </svg>
             Déplacer XY
           </button>
-          <button data-print-tool="move-z" title="Ajuster la hauteur Z à la souris" class="btn-print-tool-hud px-2 py-1 rounded-lg text-[11px] font-medium text-slate-300 hover:bg-slate-800 border border-transparent transition-all flex items-center gap-1">
+          <button data-print-tool="move-z" title="Déplacer la pièce verticalement (Z)" class="btn-print-tool-hud px-2 py-1 rounded-lg text-[11px] font-medium text-slate-300 hover:bg-slate-800 border border-transparent transition-all flex items-center gap-1 shrink-0">
             <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m0-16l-3 3m3-3l3 3m-3 13l-3-3m3 3l3-3" />
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m0-15l-3.5 3.5M12 4.5l3.5 3.5M12 19.5l-3.5-3.5m3.5 3.5l3.5-3.5" />
             </svg>
             Hauteur Z
           </button>
-          <button data-print-tool="rotate" title="Pivoter la pièce librement à la souris (Maj = autour de Z)" class="btn-print-tool-hud px-2 py-1 rounded-lg text-[11px] font-medium text-slate-300 hover:bg-slate-800 border border-transparent transition-all flex items-center gap-1">
+          <button data-print-tool="rotate" title="Pivoter la pièce librement (Maj = autour de Z)" class="btn-print-tool-hud px-2 py-1 rounded-lg text-[11px] font-medium text-slate-300 hover:bg-slate-800 border border-transparent transition-all flex items-center gap-1 shrink-0">
             <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182m0-4.991v4.99" />
             </svg>
             Pivoter
           </button>
-          <button data-print-tool="camera" title="Verrouiller la pièce (caméra seule)" class="btn-print-tool-hud px-2 py-1 rounded-lg text-[11px] font-medium text-slate-300 hover:bg-slate-800 border border-transparent transition-all">
+          <button data-print-tool="camera" title="Verrouiller la pièce pour orienter la caméra" class="btn-print-tool-hud px-2 py-1 rounded-lg text-[11px] font-medium text-slate-300 hover:bg-slate-800 border border-transparent transition-all flex items-center gap-1 shrink-0">
             Caméra
           </button>
-          <div class="w-px h-4 bg-slate-700 mx-0.5"></div>
-          <button id="btn-hud-snap-bed" title="Centrer et poser à plat sur le plateau (Z = 0)" class="px-2 py-1 rounded-lg text-[11px] font-semibold bg-emerald-500/15 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/35 transition-colors">
+          <div class="w-px h-4 bg-slate-700 mx-0.5 shrink-0"></div>
+          <button id="btn-hud-snap-bed" type="button" title="Centrer et poser la pièce sur le plateau (Z = 0)" class="px-2 py-1 rounded-lg text-[11px] font-semibold bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 transition-colors shrink-0">
             Poser Z=0
           </button>
         </div>
 
-        <!-- Bandeau HUD de la région sélectionnée directement en 3D -->
-        <div id="selected-region-hud" class="hidden pointer-events-auto absolute bottom-16 left-3 max-w-[290px] px-3 py-2 rounded-xl bg-obs-900/92 backdrop-blur-md border border-cyan-400/60 shadow-2xl flex items-center gap-2.5">
-          <span id="selected-hud-dot" class="w-3 h-3 rounded-full shrink-0 ring-2 ring-white/25"></span>
-          <div class="min-w-0 flex-1">
-            <div id="selected-hud-name" class="text-xs font-bold text-white truncate">—</div>
-            <div id="selected-hud-meta" class="font-mono text-[10px] text-cyan-300 truncate">0,0 mm³ • Opacité 100 %</div>
+        <!-- Bandeau HUD de la région sélectionnée directement en 3D (avec réglage direct de la transparence) -->
+        <div id="selected-region-hud" class="hidden pointer-events-auto absolute bottom-safe md:bottom-16 left-1/2 -translate-x-1/2 sm:left-3 sm:translate-x-0 w-[calc(100%-1.5rem)] max-w-[320px] px-3 py-2.5 rounded-2xl bg-obs-900/94 backdrop-blur-md border border-cyan-400/60 shadow-2xl space-y-2 z-20">
+          <div class="flex items-center gap-2">
+            <span id="selected-hud-dot" class="w-3 h-3 rounded-full shrink-0 ring-2 ring-white/25"></span>
+            <div class="min-w-0 flex-1">
+              <div id="selected-hud-name" class="text-xs font-bold text-white truncate">—</div>
+              <div id="selected-hud-meta" class="font-mono text-[10px] text-cyan-300 truncate">0,0 mm³ • Opacité 100 %</div>
+            </div>
+            <button id="btn-selected-vis" type="button" title="Masquer / Afficher cette région" class="p-1.5 sm:p-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-slate-700 transition-colors shrink-0">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M2.036 12.322a1.012 1.012 0 010-.639C3.423 7.51 7.36 4.5 12 4.5c4.638 0 8.573 3.007 9.963 7.178.07.207.07.431 0 .639C20.577 16.49 16.64 19.5 12 19.5c-4.638 0-8.573-3.007-9.963-7.178z" />
+                <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+              </svg>
+            </button>
+            <button id="btn-selected-solo" type="button" title="Isoler la région sélectionnée" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-amber-400 hover:text-slate-950 text-[10px] font-bold text-slate-300 border border-slate-700 transition-colors shrink-0">S</button>
+            <button id="btn-selected-deselect" type="button" title="Fermer" class="p-1.5 sm:p-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white border border-slate-700 transition-colors shrink-0">
+              <svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+              </svg>
+            </button>
           </div>
-          <button id="btn-selected-solo" title="Isoler la région sélectionnée" class="px-1.5 py-1 rounded-lg bg-slate-800 hover:bg-amber-400 hover:text-slate-950 text-[10px] font-bold text-slate-300 border border-slate-700 transition-colors shrink-0">S</button>
-          <button id="btn-selected-deselect" title="Désélectionner" class="p-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white border border-slate-700 transition-colors shrink-0">
-            <svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
-            </svg>
-          </button>
+          <!-- Contrôle direct de transparence / opacité au clic sur la structure -->
+          <div class="pt-1.5 border-t border-slate-800/80 space-y-1.5">
+            <div class="flex items-center gap-2">
+              <span class="text-[10px] text-slate-300 font-medium shrink-0">Opacité</span>
+              <input type="range" id="selected-hud-opacity" min="0" max="100" step="1" value="100" class="flex-1" title="Régler la transparence de cette région" />
+              <span id="selected-hud-opacity-val" class="font-mono text-[10px] text-cyan-300 font-semibold w-9 text-right shrink-0">100 %</span>
+            </div>
+            <div class="flex items-center gap-1">
+              <button type="button" data-hud-op="100" class="btn-hud-op flex-1 py-1 rounded-md text-[10px] font-semibold bg-cyan-500/20 text-cyan-300 border border-cyan-500/40">100 %</button>
+              <button type="button" data-hud-op="60" class="btn-hud-op flex-1 py-1 rounded-md text-[10px] font-medium bg-slate-800/90 text-slate-300 border border-slate-700">60 %</button>
+              <button type="button" data-hud-op="30" class="btn-hud-op flex-1 py-1 rounded-md text-[10px] font-medium bg-slate-800/90 text-slate-300 border border-slate-700">30 %</button>
+              <button type="button" data-hud-op="10" class="btn-hud-op flex-1 py-1 rounded-md text-[10px] font-medium bg-slate-800/90 text-slate-300 border border-slate-700">10 %</button>
+            </div>
+          </div>
         </div>
 
-        <!-- Barre flottante inférieure : Vues anatomiques de référence, Flèches & Règle 3D -->
-        <div class="pointer-events-auto absolute bottom-3 left-1/2 -translate-x-1/2 max-w-[96%] flex flex-wrap items-center justify-center gap-1 px-2.5 py-1.5 rounded-2xl bg-obs-900/90 backdrop-blur-md border border-slate-700/80 shadow-2xl">
-          <button data-view="anterieure" class="btn-view px-2 py-1 rounded-lg text-[11px] font-medium text-slate-200 hover:bg-slate-800 hover:text-cyan-300">Antérieure</button>
-          <button data-view="posterieure" class="btn-view px-2 py-1 rounded-lg text-[11px] font-medium text-slate-200 hover:bg-slate-800 hover:text-cyan-300">Postérieure</button>
-          <button data-view="laterale_d" class="btn-view px-2 py-1 rounded-lg text-[11px] font-medium text-slate-200 hover:bg-slate-800 hover:text-cyan-300">Latérale D</button>
-          <button data-view="laterale_g" class="btn-view px-2 py-1 rounded-lg text-[11px] font-medium text-slate-200 hover:bg-slate-800 hover:text-cyan-300">Latérale G</button>
-          <button data-view="superieure" class="btn-view px-2 py-1 rounded-lg text-[11px] font-medium text-slate-200 hover:bg-slate-800 hover:text-cyan-300">Supérieure</button>
-          <button data-view="inferieure" class="btn-view px-2 py-1 rounded-lg text-[11px] font-medium text-slate-200 hover:bg-slate-800 hover:text-cyan-300">Inférieure</button>
-          <button data-view="iso" class="btn-view px-2 py-1 rounded-lg text-[11px] font-semibold text-cyan-400 hover:bg-cyan-500/20">Isométrique</button>
-          <div class="hidden sm:block w-px h-4 bg-slate-700 mx-0.5"></div>
-          <button id="btn-toggle-rot-arrows" class="px-2 py-1 rounded-lg text-[11px] font-medium bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 flex items-center gap-1 transition-colors" title="Afficher/Masquer les flèches de rotation standardisées">
+        <!-- Barre flottante inférieure : Tiroir mobile + Vues anatomiques (défilables sur iPhone), Flèches & Règle 3D -->
+        <div id="bottom-views-bar" class="pointer-events-auto absolute bottom-safe left-1/2 -translate-x-1/2 max-w-[96%] flex flex-nowrap sm:flex-wrap items-center justify-start sm:justify-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-2xl bg-obs-900/92 backdrop-blur-md border border-slate-700/80 shadow-2xl overflow-x-auto no-scrollbar whitespace-nowrap">
+          <button id="btn-mobile-sheet-toggle" type="button" class="md:hidden shrink-0 px-2.5 py-1.5 rounded-xl bg-cyan-500/20 text-cyan-300 border border-cyan-500/45 text-[11px] font-bold flex items-center gap-1.5">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M10.5 6h9.75M10.5 6a1.5 1.5 0 11-3 0m3 0a1.5 1.5 0 10-3 0M3.75 6H7.5m3 12h9.75m-9.75 0a1.5 1.5 0 01-3 0m3 0a1.5 1.5 0 00-3 0m-3.75 0H7.5m9-6h3.75m-3.75 0a1.5 1.5 0 01-3 0m3 0a1.5 1.5 0 00-3 0m-9.75 0h9.75" />
+            </svg>
+            Outils
+        <!-- Barre flottante inférieure (bureau / macOS uniquement, masquée sur iPhone pour dégager l'affichage) -->
+        <div id="bottom-views-bar" class="hidden md:flex md:flex-wrap pointer-events-auto absolute bottom-safe left-1/2 -translate-x-1/2 max-w-[96%] items-center justify-center gap-1 px-2.5 py-1.5 rounded-2xl bg-obs-900/92 backdrop-blur-md border border-slate-700/80 shadow-2xl whitespace-nowrap">
+          <button data-view="anterieure" class="btn-view shrink-0 px-2 py-1 rounded-lg text-[11px] font-medium text-slate-200 hover:bg-slate-800 hover:text-cyan-300">Antérieure</button>
+          <button data-view="posterieure" class="btn-view shrink-0 px-2 py-1 rounded-lg text-[11px] font-medium text-slate-200 hover:bg-slate-800 hover:text-cyan-300">Postérieure</button>
+          <button data-view="laterale_d" class="btn-view shrink-0 px-2 py-1 rounded-lg text-[11px] font-medium text-slate-200 hover:bg-slate-800 hover:text-cyan-300">Latérale D</button>
+          <button data-view="laterale_g" class="btn-view shrink-0 px-2 py-1 rounded-lg text-[11px] font-medium text-slate-200 hover:bg-slate-800 hover:text-cyan-300">Latérale G</button>
+          <button data-view="superieure" class="btn-view shrink-0 px-2 py-1 rounded-lg text-[11px] font-medium text-slate-200 hover:bg-slate-800 hover:text-cyan-300">Supérieure</button>
+          <button data-view="inferieure" class="btn-view shrink-0 px-2 py-1 rounded-lg text-[11px] font-medium text-slate-200 hover:bg-slate-800 hover:text-cyan-300">Inférieure</button>
+          <button data-view="iso" class="btn-view shrink-0 px-2 py-1 rounded-lg text-[11px] font-semibold text-cyan-400 hover:bg-cyan-500/20">Isométrique</button>
+          <div class="w-px h-4 bg-slate-700 mx-0.5 shrink-0"></div>
+          <button id="btn-toggle-rot-arrows" class="shrink-0 px-2 py-1 rounded-lg text-[11px] font-medium bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 flex items-center gap-1 transition-colors" title="Afficher/Masquer les flèches de rotation standardisées">
             <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182m0-4.991v4.99" />
             </svg>
             Flèches
           </button>
-          <button id="btn-ruler-mode" class="px-2 py-1 rounded-lg text-[11px] font-medium text-slate-200 hover:bg-slate-800 border border-transparent flex items-center gap-1" title="Mesurer une distance entre 2 points (mm)">
+          <button id="btn-ruler-mode" class="shrink-0 px-2 py-1 rounded-lg text-[11px] font-medium text-slate-200 hover:bg-slate-800 border border-transparent flex items-center gap-1" title="Mesurer une distance entre 2 points (mm)">
             <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 3.75v4.5m0-4.5h4.5m-4.5 0L9 9M3.75 20.25v-4.5m0 4.5h4.5m-4.5 0L9 15M20.25 3.75h-4.5m4.5 0v4.5m0-4.5L15 9m5.25 11.25h-4.5m4.5 0v-4.5m0 4.5L15 15" />
             </svg>
@@ -818,8 +1010,17 @@
       }
 
       // =======================================================================
-      // 1. CONSTANTES & ÉTAT GLOBAL
+      // 1. CONSTANTES, DÉTECTION PLATEFORME (macOS / Safari iOS) & ÉTAT GLOBAL
       // =======================================================================
+      const ua = navigator.userAgent || '';
+      const isIPadOS = (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+      const isIPhone = /iPhone|iPod/.test(ua);
+      const isIOS = /iPad|iPhone|iPod/.test(ua) || isIPadOS;
+      const isMacOS = !isIOS && /Mac/i.test(navigator.platform || ua);
+      const isSafari = /^((?!chrome|android).)*safari/i.test(ua);
+      const isTouchDevice = isIOS || (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) || (navigator.maxTouchPoints > 0);
+      const isMobileViewport = () => window.innerWidth < 768;
+
       // Palette de couleurs denses à saturation maximale (100 %, curseur le plus à droite)
       const FALLBACK_PALETTE = [
         '#e60026', '#0044e6', '#00b336', '#e65100',
@@ -829,9 +1030,9 @@
       const TRACHEOBRONCHIAL_OFFWHITE = '#ece6d8';
       const PLA_DENSITY = 1.24; // g/cm³
 
-      // Préréglages d'éclairage & de reflets
+      // Préréglages d'éclairage & de reflets (valeurs par défaut calibrées à l'ouverture)
       const LIGHTING_PRESETS = {
-        studio:   { dirX: -0.38, dirY: 0.48, intensity: 1.00, ambient: 50, specular: 50, glossiness: 68, rim: 40 },
+        studio:   { dirX: -0.38, dirY: 0.48, intensity: 0.80, ambient: 16, specular: 34, glossiness: 36, rim: 36 },
         clinique: { dirX: -0.15, dirY: 0.25, intensity: 1.15, ambient: 82, specular: 34, glossiness: 54, rim: 24 },
         sculpt:   { dirX: -0.58, dirY: 0.52, intensity: 1.10, ambient: 28, specular: 86, glossiness: 86, rim: 72 },
         mat:      { dirX: -0.35, dirY: 0.45, intensity: 1.00, ambient: 58, specular: 4,  glossiness: 18, rim: 18 }
@@ -853,8 +1054,13 @@
         targetQuat: new THREE.Quaternion(),
         currentQuat: new THREE.Quaternion(),
         isRotating: false,
-        showRotArrows: true,
-        hoveredRotPreview: null,
+        showRotArrows: !isMobileViewport(),
+        // État adaptatif mobile (tiroir inférieur, onglet actif & curseur scanner rapide au pouce)
+        sheetState: 'closed', // 'closed' | 'half' | 'full'
+        mobileTab3d: 'regions', // 'regions' | 'clips' | 'smooth' | 'light'
+        mobileTabPrint: 'plateau', // 'plateau' | 'placement' | 'exports'
+        mobileScannerOpen: false,
+        mobileScannerAxis: 'z',
 
         // Échelle & Impression 3D
         scalePercent: 100,
@@ -887,9 +1093,9 @@
         rulerActive: false,
         rulerPoints: [],
 
-        // Lissage organique & Rendu ZBrush
+        // Lissage organique & Rendu ZBrush (2 passes par défaut sur iOS pour la fluidité mémoire)
         renderStyle: 'zbrush', // 'zbrush' | 'matcap' | 'flat'
-        smoothIterations: 3,   // 0..15 passes de Taubin (préserve le volume)
+        smoothIterations: isIOS ? 2 : 3,
         subdivideEnabled: false,
 
         // Lumière & Reflets (direction sphérique, intensité, ambiante, spéculaire, brillance, rim)
@@ -897,11 +1103,11 @@
           dirX: -0.38,
           dirY: 0.48,
           followCamera: true,
-          intensity: 1.0,
-          ambient: 50,
-          specular: 50,
-          glossiness: 68,
-          rim: 40,
+          intensity: 0.80,
+          ambient: 16,
+          specular: 34,
+          glossiness: 36,
+          rim: 36,
           preset: 'studio'
         }
       };
@@ -916,9 +1122,15 @@
         antialias: true,
         alpha: false,
         stencil: true,
+        powerPreference: 'high-performance',
         preserveDrawingBuffer: true
       });
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      function getOptimalPixelRatio() {
+        const dpr = window.devicePixelRatio || 1;
+        // Plafonne à 1.5x sur iPhone / Safari iOS pour préserver la fluidité 60 FPS et la mémoire GPU
+        return Math.min(dpr, (isIOS || isMobileViewport()) ? 1.5 : 2);
+      }
+      renderer.setPixelRatio(getOptimalPixelRatio());
       renderer.setSize(viewportEl.clientWidth || window.innerWidth, viewportEl.clientHeight || window.innerHeight);
       renderer.localClippingEnabled = true;
       renderer.autoClear = false;
@@ -926,6 +1138,17 @@
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
       renderer.toneMappingExposure = 1.0;
       canvasHost.appendChild(renderer.domElement);
+
+      // Sécurité WebGL Safari iOS : détection de perte de contexte GPU
+      renderer.domElement.addEventListener('webglcontextlost', (e) => {
+        e.preventDefault();
+        showToast('Contexte graphique WebGL suspendu par le navigateur. Touchez pour reprendre.', 'warn');
+      });
+      renderer.domElement.addEventListener('webglcontextrestored', () => {
+        rebuildStencil3DAssets();
+        onWindowResize();
+        showToast('Affichage 3D restauré.', 'success');
+      });
 
       // Scène principale 3D
       const scene = new THREE.Scene();
@@ -943,11 +1166,17 @@
       const controls = new THREE.OrbitControls(camera, renderer.domElement);
       controls.enableDamping = true;
       controls.dampingFactor = 0.08;
-      controls.rotateSpeed = 0.85;
+      controls.rotateSpeed = isTouchDevice ? 0.72 : 0.85;
       controls.zoomSpeed = 1.1;
       controls.panSpeed = 0.85;
       controls.minDistance = 5;
       controls.maxDistance = 3500;
+      if (THREE.TOUCH) {
+        controls.touches = {
+          ONE: THREE.TOUCH.ROTATE,
+          TWO: THREE.TOUCH.DOLLY_PAN
+        };
+      }
 
       // Éclairage studio médical omnidirectionnel (inclut un éclairage inférieur pour la vue scanner axiale)
       const hemiLight = new THREE.HemisphereLight(0xf8fafc, 0x475569, 0.72);
@@ -1241,6 +1470,24 @@
       const rotPreviewGroup = new THREE.Group();
       rotPreviewGroup.visible = false;
       scene.add(rotPreviewGroup);
+
+      // Grille 3D discrète affichée à l'ouverture pour que l'écran d'accueil soit directement la scène 3D
+      const emptyGridGroup = new THREE.Group();
+      {
+        const studioGrid = new THREE.GridHelper(220, 22, 0x1e3a5f, 0x111a2a);
+        studioGrid.rotation.x = Math.PI / 2;
+        studioGrid.position.z = -40;
+        emptyGridGroup.add(studioGrid);
+
+        const axesRef = new THREE.AxesHelper(36);
+        axesRef.position.set(0, 0, -39.5);
+        emptyGridGroup.add(axesRef);
+      }
+      scene.add(emptyGridGroup);
+
+      function updateEmptySceneGrid() {
+        emptyGridGroup.visible = (state.structures.length === 0 && state.mode === '3d');
+      }
 
       const clipPlaneX = new THREE.Plane(new THREE.Vector3(1, 0, 0), 0);
       const clipPlaneY = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
@@ -1641,8 +1888,9 @@
         const effectiveIters = useRawFlat ? 0 : state.smoothIterations;
         let useSubdiv = !useRawFlat && state.subdivideEnabled;
 
-        // Sécurité mémoire : évite de subdiviser un maillage déjà très dense (> 120 000 triangles)
-        if (useSubdiv && (s.rawIndices.length / 3) > 120000) {
+        // Sécurité mémoire renforcée sur Safari iOS (évite les rechargements mémoire WebGL)
+        const maxSubdivTris = isIOS ? 40000 : 120000;
+        if (useSubdiv && (s.rawIndices.length / 3) > maxSubdivTris) {
           useSubdiv = false;
         }
 
@@ -1686,10 +1934,11 @@
 
       function applyRenderStyleAndSmoothingToAll() {
         const activePlanes = getActive3DClipPlanes().map(p => p.plane);
+        const maxSubdivTris = isIOS ? 40000 : 120000;
         let skippedSubdiv = false;
 
         for (const s of state.structures) {
-          if (state.subdivideEnabled && state.renderStyle !== 'flat' && (s.rawIndices.length / 3) > 120000) {
+          if (state.subdivideEnabled && state.renderStyle !== 'flat' && (s.rawIndices.length / 3) > maxSubdivTris) {
             skippedSubdiv = true;
           }
           updateStructureSmoothing(s);
@@ -1701,7 +1950,7 @@
         }
 
         if (skippedSubdiv) {
-          showToast('Subdivision ×4 ignorée sur une région déjà très dense (> 120 000 triangles).', 'warn');
+          showToast(`Subdivision ×4 ignorée sur une région déjà dense (> ${maxSubdivTris.toLocaleString('fr-FR')} triangles).`, 'warn');
         }
 
         applySelectionVisuals();
@@ -1779,7 +2028,7 @@
       }
 
       // =======================================================================
-      // 5. IMPORT DES FICHIERS .OBJ & RECALAGE SPATIAL STRICT
+      // 5. IMPORT DES FICHIERS .OBJ & ARCHIVES .ZIP + RECALAGE SPATIAL STRICT
       // =======================================================================
       async function handleFilesImport(fileList) {
         const files = Array.from(fileList || []).filter(f => f && f.name);
@@ -1788,12 +2037,36 @@
         const allParsed = [];
         for (const file of files) {
           try {
-            const text = await file.text();
-            const regions = parseExtendedOBJ(text, file.name);
-            if (regions.length === 0) {
-              showToast(`Aucune géométrie valide trouvée dans « ${file.name} ».`, 'warn');
+            if (/\.zip$/i.test(file.name)) {
+              if (typeof JSZip === 'undefined') {
+                showToast('Décompression .ZIP indisponible (JSZip non chargé).', 'error');
+                continue;
+              }
+              const zip = await JSZip.loadAsync(file);
+              const objEntries = Object.values(zip.files).filter(entry =>
+                !entry.dir &&
+                /\.obj$/i.test(entry.name) &&
+                !entry.name.startsWith('__MACOSX/') &&
+                !entry.name.split('/').pop().startsWith('._')
+              );
+              if (objEntries.length === 0) {
+                showToast(`Aucun fichier .OBJ trouvé dans l’archive « ${file.name} ».`, 'warn');
+                continue;
+              }
+              for (const entry of objEntries) {
+                const shortName = entry.name.split('/').pop() || entry.name;
+                const text = await entry.async('string');
+                const regions = parseExtendedOBJ(text, shortName);
+                if (regions.length > 0) allParsed.push(...regions);
+              }
             } else {
-              allParsed.push(...regions);
+              const text = await file.text();
+              const regions = parseExtendedOBJ(text, file.name);
+              if (regions.length === 0) {
+                showToast(`Aucune géométrie valide trouvée dans « ${file.name} ».`, 'warn');
+              } else {
+                allParsed.push(...regions);
+              }
             }
           } catch (err) {
             console.error(err);
@@ -1803,261 +2076,336 @@
 
         if (allParsed.length === 0) return;
 
-        // Verrouillage du centre spatial global sur le premier lot importé
-        if (!state.globalCenterLocked) {
-          const unionBox = new THREE.Box3();
+        try {
+          // Verrouillage du centre spatial global sur le premier lot importé
+          if (!state.globalCenterLocked) {
+            const unionBox = new THREE.Box3();
+            for (const reg of allParsed) {
+              reg.geometry.computeBoundingBox();
+              unionBox.union(reg.geometry.boundingBox);
+            }
+            unionBox.getCenter(state.globalBaseCenter);
+            state.globalCenterLocked = true;
+          }
+
+          let addedCount = 0;
           for (const reg of allParsed) {
-            reg.geometry.computeBoundingBox();
-            unionBox.union(reg.geometry.boundingBox);
+            // Recalage strict : translation identique sur rawPositions pour toutes les structures
+            const cx = state.globalBaseCenter.x;
+            const cy = state.globalBaseCenter.y;
+            const cz = state.globalBaseCenter.z;
+            for (let i = 0; i < reg.rawPositions.length; i += 3) {
+              reg.rawPositions[i]     -= cx;
+              reg.rawPositions[i + 1] -= cy;
+              reg.rawPositions[i + 2] -= cz;
+            }
+
+            // Matériau opaque par défaut (densité 100 %, curseur tout à droite)
+            const mat = createStructureMaterial(reg.colorHex, state.renderStyle, [], 1.0);
+
+            const mesh = new THREE.Mesh(reg.geometry, mat);
+            mesh.name = reg.name;
+            modelRoot.add(mesh);
+
+            const structObj = {
+              id: state.nextId++,
+              name: reg.name,
+              filename: reg.filename,
+              mesh,
+              geometry: reg.geometry,
+              rawPositions: reg.rawPositions,
+              rawIndices: reg.rawIndices,
+              adjacency: reg.adjacency,
+              subdivCache: null,
+              colorHex: reg.colorHex,
+              visible: true,
+              opacity: 1.0,
+              dims: new THREE.Vector3(),
+              volumeMm3: reg.volumeMm3,
+              diagnostics: reg.diagnostics
+            };
+            mesh.userData.structId = structObj.id;
+
+            // Applique immédiatement le lissage organique (normales lissées + Taubin)
+            updateStructureSmoothing(structObj);
+            structObj.geometry.boundingBox.getSize(structObj.dims);
+
+            state.structures.push(structObj);
+            addedCount++;
           }
-          unionBox.getCenter(state.globalBaseCenter);
-          state.globalCenterLocked = true;
-        }
 
-        let addedCount = 0;
-        for (const reg of allParsed) {
-          // Recalage strict : translation identique sur rawPositions pour toutes les structures
-          const cx = state.globalBaseCenter.x;
-          const cy = state.globalBaseCenter.y;
-          const cz = state.globalBaseCenter.z;
-          for (let i = 0; i < reg.rawPositions.length; i += 3) {
-            reg.rawPositions[i]     -= cx;
-            reg.rawPositions[i + 1] -= cy;
-            reg.rawPositions[i + 2] -= cz;
+          document.getElementById('welcome-overlay').classList.add('hidden');
+          document.getElementById('volumes-summary-section').classList.remove('hidden');
+          state.bedPlaced = false;
+          updateEmptySceneGrid();
+          updateRotArrowsVisibility();
+
+          rebuildStencil3DAssets();
+          if (state.mode === 'print') {
+            snapModelToBed(true, true);
+            state.bedPlaced = true;
+            fitCameraToPrintBed();
+          } else {
+            recomputeWorldBoundsAndSliders(true);
+            fitCameraToModel('iso');
+          }
+          refreshStructuresUI();
+          refreshPrintDiagnostics();
+          updateClippingPlanes3D(true);
+          updatePrintManipUI();
+          updateMobileScannerDock();
+          renderMobileSheetTabs();
+          updateSheetHeaderTitle();
+
+          // Sur iPhone / mobile, referme automatiquement le tiroir après import pour afficher la 3D en plein écran
+          if (isMobileViewport()) {
+            setSheetState('closed');
           }
 
-          // Matériau opaque par défaut (densité 100 %, curseur tout à droite)
-          const mat = createStructureMaterial(reg.colorHex, state.renderStyle, [], 1.0);
-
-          const mesh = new THREE.Mesh(reg.geometry, mat);
-          mesh.name = reg.name;
-          modelRoot.add(mesh);
-
-          const structObj = {
-            id: state.nextId++,
-            name: reg.name,
-            filename: reg.filename,
-            mesh,
-            geometry: reg.geometry,
-            rawPositions: reg.rawPositions,
-            rawIndices: reg.rawIndices,
-            adjacency: reg.adjacency,
-            subdivCache: null,
-            colorHex: reg.colorHex,
-            visible: true,
-            opacity: 1.0,
-            dims: new THREE.Vector3(),
-            volumeMm3: reg.volumeMm3,
-            diagnostics: reg.diagnostics
-          };
-          mesh.userData.structId = structObj.id;
-
-          // Applique immédiatement le lissage organique (normales lissées + Taubin)
-          updateStructureSmoothing(structObj);
-          structObj.geometry.boundingBox.getSize(structObj.dims);
-
-          state.structures.push(structObj);
-          addedCount++;
+          showToast(`${addedCount} région${addedCount > 1 ? 's' : ''} importée${addedCount > 1 ? 's' : ''} avec alignement spatial préservé.`, 'success');
+        } catch (err) {
+          console.error(err);
+          showToast(`Erreur lors de l’affichage 3D : ${err.message}`, 'error');
         }
-
-        document.getElementById('welcome-overlay').classList.add('hidden');
-        document.getElementById('volumes-summary-section').classList.remove('hidden');
-        state.bedPlaced = false;
-        updateRotArrowsVisibility();
-
-        rebuildStencil3DAssets();
-        if (state.mode === 'print') {
-          snapModelToBed(true, true);
-          state.bedPlaced = true;
-          fitCameraToPrintBed();
-        } else {
-          recomputeWorldBoundsAndSliders(true);
-          fitCameraToModel('iso');
-        }
-        refreshStructuresUI();
-        refreshPrintDiagnostics();
-        updateClippingPlanes3D(true);
-        updatePrintManipUI();
-
-        showToast(`${addedCount} région${addedCount > 1 ? 's' : ''} importée${addedCount > 1 ? 's' : ''} avec alignement spatial préservé.`, 'success');
       }
 
+      // =======================================================================
+      // 6. EFFACEMENT GLOBAL & COUPES 3D PLEINES PAR STENCIL BUFFER
+      // =======================================================================
+      let stencil3DEntries = [];
+
+      /**
+       * Nettoie uniquement les matériaux et plans de bouchage Stencil
+       * sans jamais libérer la géométrie principale des structures.
+       */
+      function clearStencil3DGroup() {
+        for (const entry of stencil3DEntries) {
+          if (entry.backMesh) {
+            stencil3DGroup.remove(entry.backMesh);
+            if (entry.backMesh.material) entry.backMesh.material.dispose();
+          }
+          if (entry.frontMesh) {
+            stencil3DGroup.remove(entry.frontMesh);
+            if (entry.frontMesh.material) entry.frontMesh.material.dispose();
+          }
+          if (entry.capMesh) {
+            stencil3DGroup.remove(entry.capMesh);
+            if (entry.capMesh.geometry) entry.capMesh.geometry.dispose();
+            if (entry.capMesh.material) entry.capMesh.material.dispose();
+          }
+        }
+        stencil3DEntries = [];
+        while (stencil3DGroup.children.length > 0) {
+          stencil3DGroup.remove(stencil3DGroup.children[0]);
+        }
+      }
+
+      /**
+       * Supprime toutes les régions chargées et réinitialise la scène 3D.
+       */
       function clearAllStructures() {
         stopCineScanner();
+        clearStencil3DGroup();
+        clearRuler();
+        hideRotationPreviewArc();
+
         for (const s of state.structures) {
           modelRoot.remove(s.mesh);
-          s.geometry.dispose();
-          s.mesh.material.dispose();
+          if (s.geometry) s.geometry.dispose();
+          if (s.mesh && s.mesh.material) s.mesh.material.dispose();
         }
+
         state.structures = [];
         state.selectedId = null;
         state.soloId = null;
         state.globalCenterLocked = false;
-        state.bedPlaced = false;
         state.globalBaseCenter.set(0, 0, 0);
+        state.fallbackColorIdx = 0;
+        state.bedPlaced = false;
+        state.scalePercent = 100;
         state.targetQuat.identity();
         state.currentQuat.identity();
-        modelRoot.quaternion.identity();
-        modelRoot.position.set(0, 0, 0);
-        state.scalePercent = 100;
-        modelRoot.scale.set(1, 1, 1);
-        document.getElementById('input-scale-pct').value = '100';
+        state.isRotating = false;
 
-        clearRuler();
-        hideRotationPreviewArc();
-        rebuildStencil3DAssets();
-        refreshStructuresUI();
-        refreshPrintDiagnostics();
-        updateSelectedRegionHUD();
-        updateRotationResetUI();
-        updateRotArrowsVisibility();
-        updatePrintManipUI();
+        modelRoot.position.set(0, 0, 0);
+        modelRoot.quaternion.identity();
+        modelRoot.scale.set(1, 1, 1);
+
+        ['x', 'y', 'z'].forEach(ax => {
+          state.clips[ax].enabled = false;
+          state.clips[ax].inverted = false;
+          const chk = document.getElementById(`clip-${ax}-enable`);
+          if (chk) chk.checked = false;
+        });
+
+        const scaleInput = document.getElementById('input-scale-pct');
+        if (scaleInput) scaleInput.value = '100';
+        document.querySelectorAll('.btn-scale-preset').forEach(btn => {
+          const is100 = parseFloat(btn.dataset.scale) === 100;
+          btn.className = is100
+            ? 'btn-scale-preset flex-1 py-1 rounded-lg bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 text-[11px] font-semibold'
+            : 'btn-scale-preset flex-1 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 text-[11px]';
+        });
+
         document.getElementById('welcome-overlay').classList.remove('hidden');
         document.getElementById('volumes-summary-section').classList.add('hidden');
-        showToast('Scène réinitialisée.', 'info');
+
+        updateEmptySceneGrid();
+        updateRotArrowsVisibility();
+        updateRotationResetUI();
+        updatePrintManipUI();
+        updateClipDirectionLabels();
+        updateBedFootprint();
+        refreshStructuresUI();
+        refreshPrintDiagnostics();
+        updateMobileScannerDock();
+        renderMobileSheetTabs();
+        updateSheetHeaderTitle();
+
+        showToast('Toutes les régions ont été effacées.', 'info');
       }
 
-      // =======================================================================
-      // 6. MOTEUR DE COUPES 3D 100 % PLEINES (SIMULATION SCANNER STENCIL BUFFER)
-      // =======================================================================
-      let stencil3DEntries = []; // { structId, axis, plane, backMesh, frontMesh, capMesh }
+      /**
+       * Retourne la liste des plans de coupe 3D actifs en mode Vue 3D.
+       */
+      function getActive3DClipPlanes() {
+        if (state.mode !== '3d') return [];
+        const active = [];
+        if (state.clips.z.enabled) active.push({ key: 'z', plane: clipPlaneZ });
+        if (state.clips.y.enabled) active.push({ key: 'y', plane: clipPlaneY });
+        if (state.clips.x.enabled) active.push({ key: 'x', plane: clipPlaneX });
+        return active;
+      }
 
+      /**
+       * Met à jour les équations mathématiques des 3 plans de coupe (Z Axiale Bas→Haut par défaut).
+       */
       function updateClipPlaneEquations() {
-        // Axe X (Sagittale) : par défaut coupe Droite (-X) -> Gauche (+X) [conserve x >= val]
         const sx = state.clips.x.inverted ? -1 : 1;
         clipPlaneX.normal.set(sx, 0, 0);
         clipPlaneX.constant = -sx * state.clips.x.value;
 
-        // Axe Y (Coronale) : par défaut coupe Antérieure (-Y) -> Postérieure (+Y) [conserve y >= val]
         const sy = state.clips.y.inverted ? -1 : 1;
         clipPlaneY.normal.set(0, sy, 0);
         clipPlaneY.constant = -sy * state.clips.y.value;
 
-        // Axe Z (Axiale) : par défaut coupe Bas (-Z) -> Haut (+Z) [conserve z >= val]
-        // Une vue inférieure observe ainsi directement la coupe comme un véritable scanner axial
         const sz = state.clips.z.inverted ? -1 : 1;
         clipPlaneZ.normal.set(0, 0, sz);
         clipPlaneZ.constant = -sz * state.clips.z.value;
       }
 
-      function getActive3DClipPlanes() {
-        updateClipPlaneEquations();
-        const planes = [];
-        if (state.mode === '3d') {
-          if (state.clips.z.enabled) planes.push({ axis: 'z', plane: clipPlaneZ });
-          if (state.clips.y.enabled) planes.push({ axis: 'y', plane: clipPlaneY });
-          if (state.clips.x.enabled) planes.push({ axis: 'x', plane: clipPlaneX });
-        }
-        return planes;
-      }
-
+      /**
+       * Reconstruit les passes Stencil (faces arrière / avant + tranches pleines)
+       * triées par volume décroissant pour que les structures internes ressortent nettement.
+       */
       function rebuildStencil3DAssets() {
-        disposeGroupChildren(stencil3DGroup);
-        stencil3DEntries = [];
+        clearStencil3DGroup();
+        updateClipPlaneEquations();
 
         const activePlanes = getActive3DClipPlanes();
-        const planeObjs = activePlanes.map(p => p.plane);
+        const planeList = activePlanes.map(p => p.plane);
 
-        // Appliquer les plans de coupe aux maillages visibles principaux
         for (const s of state.structures) {
-          s.mesh.material.clippingPlanes = planeObjs;
-          s.mesh.material.needsUpdate = true;
+          if (s.mesh && s.mesh.material) {
+            s.mesh.material.clippingPlanes = planeList;
+            s.mesh.material.needsUpdate = true;
+          }
         }
 
         if (activePlanes.length === 0 || state.structures.length === 0) return;
 
-        // Tri : structures opaques d'abord (par volume décroissant), puis structures translucides
-        // Ainsi, les vaisseaux/bronches internes restent nets au-dessus des lobes sur la tranche
-        const sortedVisible = state.structures
+        // Tri par volume décroissant : les grands volumes (ex. lobe) sont bouchés en premier,
+        // puis les vaisseaux/bronches internes viennent se superposer nettement sur la coupe
+        const sortedStructs = state.structures
           .filter(s => s.visible && s.opacity > 0.005)
-          .sort((a, b) => {
-            const aOpaque = a.opacity >= 0.999 ? 1 : 0;
-            const bOpaque = b.opacity >= 0.999 ? 1 : 0;
-            if (aOpaque !== bOpaque) return bOpaque - aOpaque;
-            return b.volumeMm3 - a.volumeMm3;
-          });
+          .slice()
+          .sort((a, b) => b.volumeMm3 - a.volumeMm3);
 
-        const capGeoSize = 4000;
-        let orderCursor = 10;
+        let pairIdx = 0;
 
-        for (let pi = 0; pi < activePlanes.length; pi++) {
-          const { axis, plane } = activePlanes[pi];
-          const otherPlanes = activePlanes.filter((_, idx) => idx !== pi).map(p => p.plane);
+        for (const planeEntry of activePlanes) {
+          const otherPlanes = activePlanes
+            .filter(p => p.key !== planeEntry.key)
+            .map(p => p.plane);
 
-          for (let si = 0; si < sortedVisible.length; si++) {
-            const s = sortedVisible[si];
-
-            const baseStencilMat = {
-              depthWrite: false,
-              depthTest: false,
-              colorWrite: false,
-              stencilWrite: true,
-              stencilFunc: THREE.AlwaysStencilFunc,
-              clippingPlanes: planeObjs
-            };
+          for (let sIdx = 0; sIdx < sortedStructs.length; sIdx++) {
+            const s = sortedStructs[sIdx];
+            const isOpaque = s.opacity >= 0.999;
+            const renderOrderBase = 10 + pairIdx * 3;
 
             const backMat = new THREE.MeshBasicMaterial({
-              ...baseStencilMat,
+              colorWrite: false,
+              depthWrite: false,
+              depthTest: false,
               side: THREE.BackSide,
+              clippingPlanes: planeList,
+              stencilWrite: true,
+              stencilRef: 0,
+              stencilFunc: THREE.AlwaysStencilFunc,
               stencilFail: THREE.IncrementWrapStencilOp,
               stencilZFail: THREE.IncrementWrapStencilOp,
               stencilZPass: THREE.IncrementWrapStencilOp
             });
-            const backMesh = new THREE.Mesh(s.geometry, backMat);
-            backMesh.renderOrder = orderCursor++;
-            stencil3DGroup.add(backMesh);
 
             const frontMat = new THREE.MeshBasicMaterial({
-              ...baseStencilMat,
+              colorWrite: false,
+              depthWrite: false,
+              depthTest: false,
               side: THREE.FrontSide,
+              clippingPlanes: planeList,
+              stencilWrite: true,
+              stencilRef: 0,
+              stencilFunc: THREE.AlwaysStencilFunc,
               stencilFail: THREE.DecrementWrapStencilOp,
               stencilZFail: THREE.DecrementWrapStencilOp,
               stencilZPass: THREE.DecrementWrapStencilOp
             });
-            const frontMesh = new THREE.Mesh(s.geometry, frontMat);
-            frontMesh.renderOrder = orderCursor++;
-            stencil3DGroup.add(frontMesh);
 
-            // Tranche de coupe nette et lumineuse (respecte aussi l'opacité réglée pour la région)
             const capColor = new THREE.Color(s.colorHex);
-            const capLuma = capColor.r * 0.299 + capColor.g * 0.587 + capColor.b * 0.114;
-            const isCapOpaque = s.opacity >= 0.999;
             const capMat = new THREE.MeshStandardMaterial({
               color: capColor,
               emissive: capColor,
-              emissiveIntensity: capLuma > 0.72 ? 0.22 : 0.42,
-              roughness: 0.85,
+              emissiveIntensity: 0.28,
+              roughness: 0.72,
               metalness: 0.0,
-              transparent: !isCapOpaque,
-              opacity: isCapOpaque ? 1.0 : s.opacity,
-              depthWrite: isCapOpaque,
               side: THREE.DoubleSide,
               clippingPlanes: otherPlanes,
+              transparent: !isOpaque,
+              opacity: isOpaque ? 1.0 : s.opacity,
+              depthWrite: isOpaque,
+              polygonOffset: true,
+              polygonOffsetFactor: -(sIdx + 1) * 0.6,
+              polygonOffsetUnits: -(sIdx + 1),
               stencilWrite: true,
               stencilRef: 0,
               stencilFunc: THREE.NotEqualStencilFunc,
-              stencilFail: THREE.ReplaceStencilOp,
-              stencilZFail: THREE.ReplaceStencilOp,
-              stencilZPass: THREE.ReplaceStencilOp,
-              depthFunc: THREE.LessEqualDepth,
-              polygonOffset: true,
-              polygonOffsetFactor: -(si + 1),
-              polygonOffsetUnits: -(si + 1)
+              stencilFail: THREE.ZeroStencilOp,
+              stencilZFail: THREE.ZeroStencilOp,
+              stencilZPass: THREE.ZeroStencilOp
             });
 
-            const capGeo = new THREE.PlaneGeometry(capGeoSize, capGeoSize);
-            const capMesh = new THREE.Mesh(capGeo, capMat);
-            capMesh.renderOrder = orderCursor++;
-            stencil3DGroup.add(capMesh);
+            const backMesh = new THREE.Mesh(s.geometry, backMat);
+            backMesh.renderOrder = renderOrderBase;
+            backMesh.frustumCulled = false;
 
+            const frontMesh = new THREE.Mesh(s.geometry, frontMat);
+            frontMesh.renderOrder = renderOrderBase + 1;
+            frontMesh.frustumCulled = false;
+
+            const capGeo = new THREE.PlaneGeometry(4000, 4000);
+            const capMesh = new THREE.Mesh(capGeo, capMat);
+            capMesh.renderOrder = renderOrderBase + 2;
+            capMesh.frustumCulled = false;
+
+            stencil3DGroup.add(backMesh, frontMesh, capMesh);
             stencil3DEntries.push({
               structId: s.id,
-              axis,
-              plane,
+              plane: planeEntry.plane,
               backMesh,
               frontMesh,
               capMesh
             });
+            pairIdx++;
           }
         }
 
@@ -2082,55 +2430,62 @@
       }
 
       /**
-       * Met à jour les plans de coupe :
-       * - forceRebuild = true lorsque le nombre de plans actifs ou les maillages changent
-       * - forceRebuild = false lors d'un glissement de curseur (0 allocation GPU, 60 FPS fluides)
+       * Met à jour les libellés de sens de coupe pour chaque axe anatomique (Z, Y, X).
        */
-      function updateClippingPlanes3D(forceRebuild = true) {
-        if (forceRebuild) {
-          rebuildStencil3DAssets();
-        } else {
-          updateClipPlaneEquations();
-          syncStencil3DTransforms();
-        }
-        updateClipDirectionLabels();
-      }
-
       function updateClipDirectionLabels() {
-        const lblZ = document.getElementById('clip-z-dir-label');
-        const lblY = document.getElementById('clip-y-dir-label');
-        const lblX = document.getElementById('clip-x-dir-label');
-        if (lblZ) {
-          lblZ.textContent = state.clips.z.inverted
+        const zLbl = document.getElementById('clip-z-dir-label');
+        const yLbl = document.getElementById('clip-y-dir-label');
+        const xLbl = document.getElementById('clip-x-dir-label');
+        if (zLbl) {
+          zLbl.textContent = state.clips.z.inverted
             ? 'Sens : Haut → Bas (Vue supérieure)'
             : 'Sens : Bas → Haut (Vue inférieure)';
         }
-        if (lblY) {
-          lblY.textContent = state.clips.y.inverted
+        if (yLbl) {
+          yLbl.textContent = state.clips.y.inverted
             ? 'Sens : Postérieure → Antérieure'
             : 'Sens : Antérieure → Postérieure';
         }
-        if (lblX) {
-          lblX.textContent = state.clips.x.inverted
+        if (xLbl) {
+          xLbl.textContent = state.clips.x.inverted
             ? 'Sens : Gauche → Droite'
             : 'Sens : Droite → Gauche';
         }
       }
 
+      /**
+       * Met à jour les équations des plans de coupe 3D et synchronise le bouchage plein Stencil.
+       */
+      function updateClippingPlanes3D(rebuildStencil = false) {
+        updateClipPlaneEquations();
+        updateClipDirectionLabels();
+        if (rebuildStencil) {
+          rebuildStencil3DAssets();
+        } else {
+          syncStencil3DTransforms();
+        }
+        updateMobileScannerDock();
+      }
+
+      /**
+       * Arrête le balayage automatique Ciné-Scanner sur tous les axes.
+       */
       function stopCineScanner() {
         state.cine.axis = null;
         ['x', 'y', 'z'].forEach(ax => {
           const btn = document.getElementById(`clip-${ax}-cine`);
-          if (btn) {
-            btn.textContent = '▶';
-            btn.classList.remove('bg-cyan-500', 'text-slate-950', 'font-bold');
-          }
+          if (!btn) return;
+          btn.textContent = '▶';
+          btn.classList.remove('bg-cyan-500', 'bg-emerald-500', 'bg-rose-500', 'text-slate-950', 'font-bold');
         });
       }
 
+      /**
+       * Active ou met en pause le balayage continu Ciné-Scanner sur l'axe choisi.
+       */
       function toggleCineScanner(axis) {
         if (state.structures.length === 0) {
-          showToast('Importez au moins un fichier .OBJ pour lancer le balayage scanner.', 'warn');
+          showToast('Importez au moins un fichier .OBJ avant de lancer le Ciné-Scanner.', 'warn');
           return;
         }
         if (state.cine.axis === axis) {
@@ -2138,103 +2493,92 @@
           return;
         }
         stopCineScanner();
-
-        // Active automatiquement la coupe sur cet axe si elle était éteinte
         if (!state.clips[axis].enabled) {
           state.clips[axis].enabled = true;
-          document.getElementById(`clip-${axis}-enable`).checked = true;
-          // Démarre au début du balayage (Bas pour Z, Ant pour Y, Droite pour X)
-          state.clips[axis].value = state.clips[axis].inverted
-            ? state.worldBounds.max[axis]
-            : state.worldBounds.min[axis];
+          const chk = document.getElementById(`clip-${axis}-enable`);
+          if (chk) chk.checked = true;
           updateClippingPlanes3D(true);
         }
-
         state.cine.axis = axis;
         state.cine.lastTime = performance.now();
         const btn = document.getElementById(`clip-${axis}-cine`);
         if (btn) {
           btn.textContent = '⏸';
-          btn.classList.add('bg-cyan-500', 'text-slate-950', 'font-bold');
+          const bgCls = axis === 'z' ? 'bg-cyan-500' : (axis === 'y' ? 'bg-emerald-500' : 'bg-rose-500');
+          btn.classList.add(bgCls, 'text-slate-950', 'font-bold');
         }
       }
 
+      /**
+       * Aligne instantanément la caméra face à la tranche de coupe active (ex. Vue Inférieure Scanner pour Z).
+       */
       function alignCameraToClipAxis(axis) {
         if (state.structures.length === 0) {
-          showToast('Importez au moins un fichier .OBJ.', 'warn');
+          showToast('Importez au moins un fichier .OBJ avant d’aligner la vue scanner.', 'warn');
           return;
         }
         if (!state.clips[axis].enabled) {
           state.clips[axis].enabled = true;
-          document.getElementById(`clip-${axis}-enable`).checked = true;
+          const chk = document.getElementById(`clip-${axis}-enable`);
+          if (chk) chk.checked = true;
           updateClippingPlanes3D(true);
         }
         const inv = state.clips[axis].inverted;
-        if (axis === 'z') {
-          fitCameraToModel(inv ? 'superieure' : 'inferieure');
-          showToast(inv ? 'Aligné sur la coupe axiale (Vue supérieure).' : 'Aligné en Vue Scanner axiale (Vue inférieure, Bas → Haut).', 'info');
-        } else if (axis === 'y') {
-          fitCameraToModel(inv ? 'posterieure' : 'anterieure');
-        } else if (axis === 'x') {
-          fitCameraToModel(inv ? 'laterale_g' : 'laterale_d');
-        }
+        let view = 'iso';
+        if (axis === 'z') view = inv ? 'superieure' : 'inferieure';
+        else if (axis === 'y') view = inv ? 'posterieure' : 'anterieure';
+        else if (axis === 'x') view = inv ? 'laterale_g' : 'laterale_d';
+        fitCameraToModel(view);
       }
 
-      // =======================================================================
-      // 11. INTERFACE UTILISATEUR : LISTE DES RÉGIONS, SÉLECTION 3D, OPACITÉ & CSV
-      // =======================================================================
-
       /**
-       * Met à jour le retour visuel 3D de la région sélectionnée (surbrillance douce).
+       * Applique la couleur réelle et la mise en évidence 3D sur la région sélectionnée.
        */
       function applySelectionVisuals() {
+        const highlightTint = new THREE.Color(0x67e8f9);
         for (const s of state.structures) {
-          const mat = s.mesh.material;
+          const mat = s.mesh && s.mesh.material;
           if (!mat) continue;
-          const isSelected = s.id === state.selectedId;
-          const baseCol = new THREE.Color(s.colorHex);
-
-          if (mat.isMeshMatcapMaterial) {
-            mat.color.copy(isSelected ? baseCol.clone().lerp(new THREE.Color(0xffffff), 0.20) : baseCol);
-          } else {
-            mat.color.copy(baseCol);
-            if (mat.emissive) {
-              if (isSelected) {
-                mat.emissive.copy(baseCol);
-                mat.emissiveIntensity = 0.26;
-              } else {
-                mat.emissive.setHex(0x000000);
-                mat.emissiveIntensity = 0;
-              }
+          const isSelected = (s.id === state.selectedId);
+          mat.color.set(s.colorHex);
+          if (mat.emissive) {
+            if (isSelected) {
+              mat.emissive.setHex(0x22d3ee);
+              mat.emissiveIntensity = 0.28;
+            } else {
+              mat.emissive.setHex(0x000000);
+              mat.emissiveIntensity = 0;
             }
+          } else if (isSelected && mat.isMeshMatcapMaterial) {
+            mat.color.lerp(highlightTint, 0.22);
           }
           mat.needsUpdate = true;
         }
       }
 
       /**
-       * Met à jour en place le style de sélection sur les cartes de la colonne de gauche
-       * (sans recréer le DOM afin de ne jamais interrompre un curseur en cours de glissement).
+       * Met à jour l'encadrement visuel de la carte sélectionnée dans la colonne de gauche.
        */
-      function updateSelectedCardStyles(scrollIntoView = false) {
+      function updateSelectedCardStyles(scrollSidebar = false) {
         document.querySelectorAll('[data-struct-card-id]').forEach(card => {
-          const id = parseInt(card.dataset.structCardId, 10);
+          const id = Number(card.dataset.structCardId);
           const s = state.structures.find(item => item.id === id);
-          if (!s) return;
-          const isSelected = id === state.selectedId;
+          const isSelected = (id === state.selectedId);
+          const isVisible = s ? s.visible : true;
           card.className = `p-2.5 rounded-xl border transition-all cursor-pointer ${
             isSelected
               ? 'bg-cyan-950/35 border-cyan-400 ring-1 ring-cyan-400/50 shadow-lg shadow-cyan-500/10'
-              : (s.visible ? 'bg-obs-850/90 border-slate-700/80 hover:border-slate-600' : 'bg-obs-900/50 border-slate-800/70 opacity-60')
+              : (isVisible ? 'bg-obs-850/90 border-slate-700/80 hover:border-slate-600' : 'bg-obs-900/50 border-slate-800/70 opacity-60')
           }`;
-          if (isSelected && scrollIntoView) {
+          if (scrollSidebar && isSelected && !isMobileViewport()) {
             card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
           }
         });
       }
 
       /**
-       * Met à jour le bandeau HUD flottant indiquant la région sélectionnée en 3D.
+       * Met à jour le bandeau HUD flottant indiquant la région sélectionnée en 3D
+       * (incluant le curseur direct de transparence / opacité).
        */
       function updateSelectedRegionHUD() {
         const hud = document.getElementById('selected-region-hud');
@@ -2246,17 +2590,51 @@
         }
         const scaleCubed = Math.pow(state.scalePercent / 100, 3);
         const volScaled = s.volumeMm3 * scaleCubed;
+        const opPct = Math.round(s.opacity * 100);
         document.getElementById('selected-hud-dot').style.background = s.colorHex;
         document.getElementById('selected-hud-name').textContent = s.name;
-        document.getElementById('selected-hud-meta').textContent = `${formatNum(volScaled, 1)} mm³ • Opacité ${Math.round(s.opacity * 100)} %`;
+        document.getElementById('selected-hud-meta').textContent = `${formatNum(volScaled, 1)} mm³ • Opacité ${opPct} %`;
+
+        const hudOpSlider = document.getElementById('selected-hud-opacity');
+        const hudOpVal = document.getElementById('selected-hud-opacity-val');
+        if (hudOpSlider && Number(hudOpSlider.value) !== opPct) hudOpSlider.value = String(opPct);
+        if (hudOpVal) hudOpVal.textContent = `${opPct} %`;
+
+        document.querySelectorAll('.btn-hud-op').forEach(btn => {
+          const target = parseInt(btn.dataset.hudOp, 10);
+          const active = Math.abs(target - opPct) <= 2;
+          btn.className = active
+            ? 'btn-hud-op flex-1 py-1 rounded-md text-[10px] font-semibold bg-cyan-500/20 text-cyan-300 border border-cyan-500/40'
+            : 'btn-hud-op flex-1 py-1 rounded-md text-[10px] font-medium bg-slate-800/90 text-slate-300 border border-slate-700';
+        });
+
+        const visBtn = document.getElementById('btn-selected-vis');
+        if (visBtn) {
+          visBtn.className = s.visible
+            ? 'p-1.5 sm:p-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-slate-700 transition-colors shrink-0'
+            : 'p-1.5 sm:p-1 rounded-lg bg-slate-900 text-slate-500 border border-slate-800 transition-colors shrink-0';
+        }
 
         const soloBtn = document.getElementById('btn-selected-solo');
         const isSolo = state.soloId === s.id;
         soloBtn.className = isSolo
-          ? 'px-1.5 py-1 rounded-lg bg-amber-400 text-slate-950 text-[10px] font-bold border border-amber-300 transition-colors shrink-0'
-          : 'px-1.5 py-1 rounded-lg bg-slate-800 hover:bg-amber-400 hover:text-slate-950 text-[10px] font-bold text-slate-300 border border-slate-700 transition-colors shrink-0';
+          ? 'px-2 py-1 rounded-lg bg-amber-400 text-slate-950 text-[10px] font-bold border border-amber-300 transition-colors shrink-0'
+          : 'px-2 py-1 rounded-lg bg-slate-800 hover:bg-amber-400 hover:text-slate-950 text-[10px] font-bold text-slate-300 border border-slate-700 transition-colors shrink-0';
 
         hud.classList.remove('hidden');
+      }
+
+      /**
+       * Synchronise le curseur d'opacité sur la carte correspondante dans la barre latérale
+       * sans reconstruire le DOM.
+       */
+      function syncSidebarOpacityControl(structId, opPct) {
+        const card = document.querySelector(`[data-struct-card-id="${structId}"]`);
+        if (!card) return;
+        const slider = card.querySelector('.struct-opacity-slider');
+        const valEl = card.querySelector('.struct-opacity-val');
+        if (slider && Number(slider.value) !== opPct) slider.value = String(opPct);
+        if (valEl) valEl.textContent = `${opPct} %`;
       }
 
       function selectStructure(id, { scrollSidebar = false } = {}) {
@@ -2806,14 +3184,17 @@
       function toggleRulerMode(forceState) {
         state.rulerActive = typeof forceState === 'boolean' ? forceState : !state.rulerActive;
         const btn = document.getElementById('btn-ruler-mode');
+        const mobileBtn = document.getElementById('btn-mobile-ruler-mode');
         const banner = document.getElementById('ruler-banner');
         viewportEl.classList.toggle('cursor-ruler', state.rulerActive);
 
         if (state.rulerActive) {
-          btn.className = 'px-2 py-1 rounded-lg text-[11px] font-semibold bg-amber-400 text-slate-950 border border-amber-300 flex items-center gap-1';
+          if (btn) btn.className = 'shrink-0 px-2 py-1 rounded-lg text-[11px] font-semibold bg-amber-400 text-slate-950 border border-amber-300 flex items-center gap-1';
+          if (mobileBtn) mobileBtn.className = 'py-2 px-2.5 rounded-lg bg-amber-400 text-slate-950 border border-amber-300 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors';
           banner.classList.remove('hidden');
         } else {
-          btn.className = 'px-2 py-1 rounded-lg text-[11px] font-medium text-slate-200 hover:bg-slate-800 border border-transparent flex items-center gap-1';
+          if (btn) btn.className = 'shrink-0 px-2 py-1 rounded-lg text-[11px] font-medium text-slate-200 hover:bg-slate-800 border border-transparent flex items-center gap-1';
+          if (mobileBtn) mobileBtn.className = 'py-2 px-2.5 rounded-lg bg-obs-900 border border-slate-700/80 text-xs font-medium text-slate-200 flex items-center justify-center gap-1.5 transition-colors';
           banner.classList.add('hidden');
           clearRuler();
         }
@@ -2919,8 +3300,8 @@
         document.querySelectorAll('.btn-print-tool-hud').forEach(btn => {
           const active = btn.dataset.printTool === state.printManipMode;
           btn.className = active
-            ? 'btn-print-tool-hud px-2 py-1 rounded-lg text-[11px] font-semibold bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 transition-all flex items-center gap-1'
-            : 'btn-print-tool-hud px-2 py-1 rounded-lg text-[11px] font-medium text-slate-300 hover:bg-slate-800 border border-transparent transition-all flex items-center gap-1';
+            ? 'btn-print-tool-hud px-2 py-1 rounded-lg text-[11px] font-semibold bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 transition-all flex items-center gap-1 shrink-0'
+            : 'btn-print-tool-hud px-2 py-1 rounded-lg text-[11px] font-medium text-slate-300 hover:bg-slate-800 border border-transparent transition-all flex items-center gap-1 shrink-0';
         });
         if (state.mode !== 'print' || state.printManipMode === 'camera') {
           viewportEl.classList.remove('cursor-grab-piece', 'cursor-grabbing-piece');
@@ -2969,7 +3350,279 @@
         updatePrintManipUI();
         updateRotArrowsVisibility();
         updateClippingPlanes3D(true);
+        updateMobileScannerDock();
+        updateEmptySceneGrid();
+        renderMobileSheetTabs();
+        updateSheetHeaderTitle();
         onWindowResize();
+      }
+
+      // =======================================================================
+      // 11bis. ADAPTATION AUTOMATIQUE macOS / SAFARI iOS (TIROIR, ONGLETS & SCANNER)
+      // =======================================================================
+      const sidebarEl = document.getElementById('sidebar');
+      const sidebarScrollEl = document.getElementById('sidebar-scroll');
+      const sheetHandleBar = document.getElementById('sheet-handle-bar');
+      const sheetTitleLabel = document.getElementById('sheet-title-label');
+      const mobileSheetTabsEl = document.getElementById('mobile-sheet-tabs');
+      const btnSheetSize = document.getElementById('btn-sheet-size');
+
+      function updateSheetHeaderTitle() {
+        if (!sheetTitleLabel) return;
+        sheetTitleLabel.textContent = state.mode === 'print'
+          ? 'Impression 3D & Exports'
+          : `Régions (${state.structures.length}) & Outils`;
+      }
+
+      /**
+       * Affiche uniquement la section de l'onglet actif sur iPhone (< 768px)
+       * et déplie automatiquement les encarts concernés pour un accès immédiat
+       * sans jamais être bloqué par la hauteur d'écran.
+       */
+      function applyMobileSheetTabVisibility() {
+        const sections3d = {
+          regions: ['regions-section', 'volumes-summary-section'],
+          clips:   ['clip-3d-section'],
+          views:   ['mobile-views-section'],
+          smooth:  ['zbrush-smooth-section'],
+          light:   ['lighting-section']
+        };
+        const sectionsPrint = {
+          plateau:   ['print-bed-section'],
+          placement: ['print-placement-section'],
+          exports:   ['print-diag-section', 'print-exports-section']
+        };
+
+        const all3dIds = Object.values(sections3d).flat();
+        const allPrintIds = Object.values(sectionsPrint).flat();
+
+        all3dIds.forEach(id => {
+          const el = document.getElementById(id);
+          if (!el) return;
+          const keep = sections3d[state.mobileTab3d]?.includes(id);
+          el.classList.toggle('mobile-tab-hidden', !keep);
+        });
+
+        allPrintIds.forEach(id => {
+          const el = document.getElementById(id);
+          if (!el) return;
+          const keep = sectionsPrint[state.mobileTabPrint]?.includes(id);
+          el.classList.toggle('mobile-tab-hidden', !keep);
+        });
+
+        // Sur mobile, déplie automatiquement le corps de l'encart choisi
+        if (isMobileViewport() && state.mode === '3d') {
+          const bodyMap = {
+            clips: 'clip-3d-body',
+            smooth: 'zbrush-smooth-body',
+            light: 'lighting-body'
+          };
+          const bodyId = bodyMap[state.mobileTab3d];
+          if (bodyId) {
+            const body = document.getElementById(bodyId);
+            const btn = document.querySelector(`[data-collapse-target="${bodyId}"]`);
+            if (body && body.classList.contains('hidden')) {
+              body.classList.remove('hidden');
+              if (btn) {
+                btn.setAttribute('aria-expanded', 'true');
+                const chev = btn.querySelector('.collapse-chevron');
+                if (chev) chev.classList.add('rotate-180');
+              }
+            }
+          }
+        }
+      }
+
+      function renderMobileSheetTabs() {
+        if (!mobileSheetTabsEl) return;
+        const tabs = state.mode === 'print'
+          ? [
+              { id: 'plateau',   label: 'Plateau' },
+              { id: 'placement', label: 'Placement' },
+              { id: 'exports',   label: 'Diagnostic & Exports' }
+            ]
+          : [
+              { id: 'regions', label: `Régions (${state.structures.length})` },
+              { id: 'clips',   label: 'Coupes' },
+              { id: 'views',   label: 'Vues' },
+              { id: 'smooth',  label: 'Lissage' },
+              { id: 'light',   label: 'Lumière' }
+            ];
+        const currentTab = state.mode === 'print' ? state.mobileTabPrint : state.mobileTab3d;
+
+        mobileSheetTabsEl.innerHTML = tabs.map(t => {
+          const active = t.id === currentTab;
+          return `<button type="button" data-mobile-tab="${t.id}" class="shrink-0 flex-1 py-1.5 px-2.5 rounded-lg text-[11px] font-semibold border transition-colors ${
+            active
+              ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/45'
+              : 'bg-obs-900/80 text-slate-400 border-slate-800 hover:text-slate-200'
+          }">${t.label}</button>`;
+        }).join('');
+
+        mobileSheetTabsEl.querySelectorAll('[data-mobile-tab]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            if (state.mode === 'print') state.mobileTabPrint = btn.dataset.mobileTab;
+            else state.mobileTab3d = btn.dataset.mobileTab;
+            renderMobileSheetTabs();
+            applyMobileSheetTabVisibility();
+            if (sidebarScrollEl) sidebarScrollEl.scrollTop = 0;
+          });
+        });
+
+        applyMobileSheetTabVisibility();
+      }
+
+      function setSheetState(nextState) {
+        state.sheetState = nextState;
+        if (!sidebarEl) return;
+        sidebarEl.style.height = '';
+        sidebarEl.style.transform = '';
+        sidebarEl.setAttribute('data-sheet-state', nextState);
+        if (btnSheetSize) {
+          btnSheetSize.textContent = nextState === 'full' ? 'Mi-écran' : 'Agrandir';
+        }
+        renderMobileSheetTabs();
+        updateSheetHeaderTitle();
+      }
+
+      function syncLayoutForViewport() {
+        if (!sidebarEl) return;
+        if (isMobileViewport()) {
+          sidebarEl.classList.remove('hidden');
+          sidebarEl.setAttribute('data-sheet-state', state.sheetState);
+          renderMobileSheetTabs();
+        } else {
+          sidebarEl.style.height = '';
+          sidebarEl.style.transform = '';
+          sidebarEl.removeAttribute('data-sheet-state');
+        }
+        updateMobileScannerDock();
+      }
+
+      // Glisser vertical tactile sur la poignée du tiroir inférieur (iPhone / mobile)
+      if (sheetHandleBar) {
+        let sheetDragStartY = 0;
+        let sheetStartHeightPx = 0;
+        let isDraggingSheet = false;
+
+        sheetHandleBar.addEventListener('pointerdown', (e) => {
+          if (!isMobileViewport() || e.target.closest('button')) return;
+          isDraggingSheet = true;
+          sheetDragStartY = e.clientY;
+          sheetStartHeightPx = sidebarEl.getBoundingClientRect().height;
+          sidebarEl.classList.add('sheet-dragging');
+          try { sheetHandleBar.setPointerCapture(e.pointerId); } catch (_) {}
+        });
+
+        sheetHandleBar.addEventListener('pointermove', (e) => {
+          if (!isDraggingSheet) return;
+          const dy = e.clientY - sheetDragStartY;
+          const vh = window.innerHeight || 1;
+          const newHeight = Math.max(90, Math.min(vh * 0.88, sheetStartHeightPx - dy));
+          sidebarEl.style.height = `${newHeight}px`;
+          sidebarEl.style.transform = 'translateY(0%)';
+        });
+
+        const endSheetDrag = (e) => {
+          if (!isDraggingSheet) return;
+          isDraggingSheet = false;
+          sidebarEl.classList.remove('sheet-dragging');
+          try { sheetHandleBar.releasePointerCapture(e.pointerId); } catch (_) {}
+
+          const vh = window.innerHeight || 1;
+          const ratio = sidebarEl.getBoundingClientRect().height / vh;
+          if (ratio < 0.28) setSheetState('closed');
+          else if (ratio > 0.65) setSheetState('full');
+          else setSheetState('half');
+        };
+
+        sheetHandleBar.addEventListener('pointerup', endSheetDrag);
+        sheetHandleBar.addEventListener('pointercancel', endSheetDrag);
+      }
+
+      // Curseur Scanner vertical au pouce sur mobile (bord droit de la vue 3D)
+      function updateMobileScannerDock() {
+        const dock = document.getElementById('mobile-scanner-dock');
+        const openBtn = document.getElementById('btn-mobile-scanner-open');
+        const panel = document.getElementById('mobile-scanner-panel');
+        if (!dock || !openBtn || !panel) return;
+
+        const showDock = isMobileViewport() && state.mode === '3d' && state.structures.length > 0;
+        dock.classList.toggle('hidden', !showDock);
+        if (!showDock) return;
+
+        openBtn.classList.toggle('hidden', state.mobileScannerOpen);
+        panel.classList.toggle('hidden', !state.mobileScannerOpen);
+        panel.classList.toggle('flex', state.mobileScannerOpen);
+
+        const ax = state.mobileScannerAxis;
+        const axisBtn = document.getElementById('btn-mobile-scanner-axis');
+        const valEl = document.getElementById('mobile-scanner-val');
+        const fillEl = document.getElementById('mobile-scanner-fill');
+        const thumbEl = document.getElementById('mobile-scanner-thumb');
+
+        const minV = state.worldBounds.min[ax];
+        const maxV = state.worldBounds.max[ax];
+        const span = Math.max(0.001, maxV - minV);
+        const pct = Math.max(0, Math.min(100, ((state.clips[ax].value - minV) / span) * 100));
+
+        const axisColors = {
+          z: { text: 'text-cyan-300', bg: 'bg-cyan-500/20', border: 'border-cyan-500/40', bar: '#22d3ee' },
+          y: { text: 'text-emerald-300', bg: 'bg-emerald-500/20', border: 'border-emerald-500/40', bar: '#34d399' },
+          x: { text: 'text-rose-300', bg: 'bg-rose-500/20', border: 'border-rose-500/40', bar: '#fb7185' }
+        }[ax];
+
+        if (axisBtn) {
+          axisBtn.textContent = ax.toUpperCase();
+          axisBtn.className = `w-8 h-7 rounded-lg ${axisColors.bg} ${axisColors.text} border ${axisColors.border} font-mono text-[11px] font-bold`;
+        }
+        if (valEl) valEl.textContent = `${Math.round(state.clips[ax].value)}`;
+        if (fillEl) {
+          fillEl.style.height = `${pct}%`;
+          fillEl.style.background = axisColors.bar;
+        }
+        if (thumbEl) {
+          thumbEl.style.bottom = `${pct}%`;
+          thumbEl.style.background = axisColors.bar;
+        }
+      }
+
+      // Adaptation automatique des libellés et comportements macOS vs Safari/iOS
+      function applyPlatformAdaptations() {
+        document.body.classList.toggle('is-iphone', isIPhone);
+
+        const badge = document.getElementById('platform-badge');
+        if (badge) {
+          if (isIOS) badge.textContent = isIPadOS ? 'iPadOS Safari' : 'iOS Safari';
+          else if (isMacOS && isSafari) badge.textContent = 'macOS Safari';
+          else if (isMacOS) badge.textContent = 'macOS';
+          else badge.textContent = 'Web 3D';
+        }
+
+        if (isTouchDevice) {
+          const wTitle = document.getElementById('welcome-title');
+          const wDesc = document.getElementById('welcome-desc');
+          const wBtn = document.getElementById('welcome-btn-label');
+          const printBadge = document.getElementById('print-input-badge');
+          const printHint = document.getElementById('print-manip-hint');
+
+          if (wTitle) wTitle.textContent = 'Vue 3D prête — Importer .OBJ / .ZIP';
+          if (wDesc) wDesc.textContent = 'Depuis Fichiers ou iCloud Drive • 100 % local';
+          if (wBtn) wBtn.textContent = 'Importer';
+          if (printBadge) printBadge.textContent = 'Tactile actif';
+          if (printHint) {
+            printHint.textContent = '1 doigt sur la pièce : déplacer / pivoter selon l’outil actif • 2 doigts : zoom et déplacement de la caméra.';
+          }
+        }
+
+        // Synchronise le curseur de lissage avec la valeur optimale par plateforme
+        const smoothSliderEl = document.getElementById('smooth-level-slider');
+        if (smoothSliderEl) smoothSliderEl.value = String(state.smoothIterations);
+
+        // Synchronise l'état visuel des boutons Flèches (masquées par défaut sur iPhone)
+        updateRotArrowsButtonsUI();
+
+        syncLayoutForViewport();
       }
 
       // =======================================================================
@@ -2978,9 +3631,11 @@
       function onWindowResize() {
         const w = Math.max(1, viewportEl.clientWidth);
         const h = Math.max(1, viewportEl.clientHeight);
+        renderer.setPixelRatio(getOptimalPixelRatio());
         renderer.setSize(w, h);
         camera.aspect = w / h;
         camera.updateProjectionMatrix();
+        syncLayoutForViewport();
       }
 
       function animate() {
@@ -3194,43 +3849,6 @@
         refreshStructuresUI();
         refreshPrintDiagnostics();
         updateClippingPlanes3D(false);
-      }
-
-      function snapModelToBed() {
-        if (state.structures.length === 0) return;
-        const box = getVisibleWorldBox();
-        const center = new THREE.Vector3();
-        box.getCenter(center);
-
-        // Centre X et Y sur 0, pose la base exactement à Z = 0
-        modelRoot.position.x -= center.x;
-        modelRoot.position.y -= center.y;
-        modelRoot.position.z -= box.min.z;
-
-        recomputeWorldBoundsAndSliders(false);
-        updateClippingPlanes3D();
-        fitCameraToModel('iso');
-        showToast('Modèle centré et posé sur le plateau (Z = 0 mm).', 'success');
-      }
-
-      function setUniformScale(pct) {
-        const clamped = Math.max(5, Math.min(1000, pct));
-        state.scalePercent = clamped;
-        const s = clamped / 100;
-        modelRoot.scale.set(s, s, s);
-        document.getElementById('input-scale-pct').value = String(Math.round(clamped));
-
-        document.querySelectorAll('.btn-scale-preset').forEach(btn => {
-          const isMatch = parseFloat(btn.dataset.scale) === Math.round(clamped);
-          btn.className = isMatch
-            ? 'btn-scale-preset flex-1 py-1 rounded-lg bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 text-[11px] font-semibold'
-            : 'btn-scale-preset flex-1 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 text-[11px]';
-        });
-
-        recomputeWorldBoundsAndSliders(false);
-        refreshStructuresUI();
-        refreshPrintDiagnostics();
-        updateClippingPlanes3D();
       }
 
       function estimatePLAMassGrams(volumeMm3) {
@@ -3514,26 +4132,25 @@ ${buildItemsParts.join('\n')}
         visible.forEach((s, idx) => {
           setTimeout(() => {
             const buf = buildBinarySTLBuffer([getWorldTransformedTriangles(s)]);
-            const safeName = s.name.replace(/[^a-zA-Z0-9_\-]/g, '_') || `region_${idx + 1}`;
+            const safeName = s.name.replace(/[^a-zA-Z0-9_\-.]/g, '_');
             downloadBlob(new Blob([buf], { type: 'application/octet-stream' }), `${safeName}.stl`);
-          }, idx * 220);
+          }, idx * 250);
         });
-        showToast(`Export de ${visible.length} fichier(s) .STL séparé(s) lancé.`, 'success');
+        showToast(`Export de ${visible.length} fichier(s) .STL lancé.`, 'success');
       }
 
       function exportOBJCleaned() {
         const visible = state.structures.filter(s => s.visible);
         if (visible.length === 0) { showToast('Aucune région visible à exporter.', 'warn'); return; }
-        const lines = ['# OBJ nettoye (v X Y Z pur, unite mm)'];
+
+        const lines = ['# Export OBJ nettoyé (v X Y Z pur, unités mm)'];
         let vOffset = 1;
 
         for (const s of visible) {
-          const safeName = s.name.replace(/\s+/g, '_');
-          lines.push(`o ${safeName}`);
+          lines.push(`o ${s.name.replace(/\s+/g, '_')}`);
           const coords = getWorldTransformedTriangles(s);
           const vertMap = new Map();
-          const triIndices = [];
-          let localCount = 0;
+          const localIndices = [];
 
           for (let i = 0; i < coords.length; i += 3) {
             const x = coords[i].toFixed(4);
@@ -3542,101 +4159,205 @@ ${buildItemsParts.join('\n')}
             const key = `${x},${y},${z}`;
             let idx = vertMap.get(key);
             if (idx === undefined) {
-              idx = vOffset + localCount;
+              idx = vOffset++;
               vertMap.set(key, idx);
               lines.push(`v ${x} ${y} ${z}`);
-              localCount++;
             }
-            triIndices.push(idx);
+            localIndices.push(idx);
           }
 
-          for (let i = 0; i < triIndices.length; i += 3) {
-            lines.push(`f ${triIndices[i]} ${triIndices[i + 1]} ${triIndices[i + 2]}`);
+          for (let i = 0; i < localIndices.length; i += 3) {
+            lines.push(`f ${localIndices[i]} ${localIndices[i + 1]} ${localIndices[i + 2]}`);
           }
-          vOffset += localCount;
         }
 
         downloadBlob(new Blob([lines.join('\n')], { type: 'text/plain;charset=utf-8' }), 'modele_anatomique_nettoye.obj');
-        showToast('Fichier .OBJ nettoyé (v X Y Z pur) exporté.', 'success');
+        showToast('Fichier .OBJ nettoyé exporté avec succès.', 'success');
       }
 
-      // Import de fichiers .OBJ par clic & zone d'accueil
+      // =======================================================================
+      // 13. ÉCOUTEURS D'ÉVÉNEMENTS (IMPORT, GLISSER-DÉPOSER, UI, CLAVIER)
+      // =======================================================================
       const fileInput = document.getElementById('file-input');
       const dropOverlay = document.getElementById('drop-overlay');
       const welcomeDropzone = document.getElementById('welcome-dropzone');
-      const sidebarDropHint = document.getElementById('sidebar-drop-hint');
 
-      document.getElementById('btn-top-import').addEventListener('click', () => fileInput.click());
-      welcomeDropzone.addEventListener('click', () => fileInput.click());
-      if (sidebarDropHint) sidebarDropHint.addEventListener('click', () => fileInput.click());
-
-      fileInput.addEventListener('change', () => {
-        if (fileInput.files && fileInput.files.length > 0) {
-          handleFilesImport(fileInput.files);
+      fileInput.addEventListener('change', (e) => {
+        if (e.target.files && e.target.files.length > 0) {
+          handleFilesImport(e.target.files);
           fileInput.value = '';
         }
       });
 
-      // Glisser-déposer robuste sur TOUTE la fenêtre
-      let dragCounter = 0;
+      document.getElementById('btn-top-import').addEventListener('click', () => fileInput.click());
+      document.getElementById('btn-welcome-import').addEventListener('click', (e) => {
+        e.stopPropagation();
+        fileInput.click();
+      });
+      if (welcomeDropzone) {
+        welcomeDropzone.addEventListener('click', () => fileInput.click());
+      }
+      const initialSidebarHint = document.getElementById('sidebar-drop-hint');
+      if (initialSidebarHint) {
+        initialSidebarHint.addEventListener('click', () => fileInput.click());
+      }
+
+      // Glisser-déposer direct n'importe où dans la fenêtre
+      let dragDepth = 0;
+      const isFileDrag = (e) => e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files');
 
       window.addEventListener('dragenter', (e) => {
+        if (!isFileDrag(e)) return;
         e.preventDefault();
-        dragCounter++;
+        dragDepth++;
         dropOverlay.classList.remove('hidden');
         dropOverlay.classList.add('flex');
-        welcomeDropzone.classList.add('dropzone-hover');
+        if (welcomeDropzone) welcomeDropzone.classList.add('dropzone-hover');
       });
-
       window.addEventListener('dragover', (e) => {
+        if (!isFileDrag(e)) return;
         e.preventDefault();
-        if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+        e.dataTransfer.dropEffect = 'copy';
       });
-
       window.addEventListener('dragleave', (e) => {
+        if (!isFileDrag(e)) return;
         e.preventDefault();
-        dragCounter--;
-        if (dragCounter <= 0) {
-          dragCounter = 0;
+        dragDepth = Math.max(0, dragDepth - 1);
+        if (dragDepth === 0) {
           dropOverlay.classList.add('hidden');
           dropOverlay.classList.remove('flex');
-          welcomeDropzone.classList.remove('dropzone-hover');
+          if (welcomeDropzone) welcomeDropzone.classList.remove('dropzone-hover');
         }
       });
-
       window.addEventListener('drop', (e) => {
+        if (!isFileDrag(e)) return;
         e.preventDefault();
-        dragCounter = 0;
+        dragDepth = 0;
         dropOverlay.classList.add('hidden');
         dropOverlay.classList.remove('flex');
-        welcomeDropzone.classList.remove('dropzone-hover');
-        if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+        if (welcomeDropzone) welcomeDropzone.classList.remove('dropzone-hover');
+        if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
           handleFilesImport(e.dataTransfer.files);
         }
       });
 
-      // Bascule du panneau latéral
+      // Bascule du panneau latéral (macOS) ou du tiroir inférieur (iPhone / mobile)
       document.getElementById('btn-toggle-sidebar').addEventListener('click', () => {
-        const sb = document.getElementById('sidebar');
-        sb.classList.toggle('hidden');
-        setTimeout(onWindowResize, 50);
+        if (isMobileViewport()) {
+          setSheetState(state.sheetState === 'closed' ? 'half' : 'closed');
+        } else {
+          const sb = document.getElementById('sidebar');
+          sb.classList.toggle('hidden');
+          setTimeout(onWindowResize, 50);
+        }
       });
+
+      if (btnSheetSize) {
+        btnSheetSize.addEventListener('click', () => {
+          setSheetState(state.sheetState === 'full' ? 'half' : 'full');
+        });
+      }
+      const btnSheetClose = document.getElementById('btn-sheet-close');
+      if (btnSheetClose) {
+        btnSheetClose.addEventListener('click', () => setSheetState('closed'));
+      }
+
+      // Écouteurs du curseur Scanner rapide au pouce (iPhone / mobile)
+      const btnMobScanOpen = document.getElementById('btn-mobile-scanner-open');
+      const btnMobScanClose = document.getElementById('btn-mobile-scanner-close');
+      const btnMobScanAxis = document.getElementById('btn-mobile-scanner-axis');
+      const btnMobScanAlign = document.getElementById('btn-mobile-scanner-align');
+      const mobScanTrack = document.getElementById('mobile-scanner-track');
+
+      if (btnMobScanOpen) {
+        btnMobScanOpen.addEventListener('click', () => {
+          state.mobileScannerOpen = true;
+          const ax = state.mobileScannerAxis;
+          if (!state.clips[ax].enabled) {
+            state.clips[ax].enabled = true;
+            document.getElementById(`clip-${ax}-enable`).checked = true;
+            updateClippingPlanes3D(true);
+          } else {
+            updateMobileScannerDock();
+          }
+        });
+      }
+      if (btnMobScanClose) {
+        btnMobScanClose.addEventListener('click', () => {
+          state.mobileScannerOpen = false;
+          updateMobileScannerDock();
+        });
+      }
+      if (btnMobScanAxis) {
+        btnMobScanAxis.addEventListener('click', () => {
+          const order = ['z', 'y', 'x'];
+          state.mobileScannerAxis = order[(order.indexOf(state.mobileScannerAxis) + 1) % order.length];
+          const ax = state.mobileScannerAxis;
+          if (!state.clips[ax].enabled) {
+            state.clips[ax].enabled = true;
+            document.getElementById(`clip-${ax}-enable`).checked = true;
+            updateClippingPlanes3D(true);
+          } else {
+            updateMobileScannerDock();
+          }
+        });
+      }
+      if (btnMobScanAlign) {
+        btnMobScanAlign.addEventListener('click', () => alignCameraToClipAxis(state.mobileScannerAxis));
+      }
+      if (mobScanTrack) {
+        let draggingMobScan = false;
+        const applyTrackPointer = (clientY) => {
+          const rect = mobScanTrack.getBoundingClientRect();
+          const ratio = Math.max(0, Math.min(1, (rect.bottom - clientY) / Math.max(1, rect.height)));
+          const ax = state.mobileScannerAxis;
+          const minV = state.worldBounds.min[ax];
+          const maxV = state.worldBounds.max[ax];
+          if (state.cine.axis === ax) stopCineScanner();
+          setClipAxisValue(ax, minV + ratio * (maxV - minV));
+        };
+        mobScanTrack.addEventListener('pointerdown', (e) => {
+          draggingMobScan = true;
+          try { mobScanTrack.setPointerCapture(e.pointerId); } catch (_) {}
+          applyTrackPointer(e.clientY);
+        });
+        mobScanTrack.addEventListener('pointermove', (e) => {
+          if (!draggingMobScan) return;
+          applyTrackPointer(e.clientY);
+        });
+        const stopMobScanDrag = (e) => {
+          if (!draggingMobScan) return;
+          draggingMobScan = false;
+          try { mobScanTrack.releasePointerCapture(e.pointerId); } catch (_) {}
+        };
+        mobScanTrack.addEventListener('pointerup', stopMobScanDrag);
+        mobScanTrack.addEventListener('pointercancel', stopMobScanDrag);
+      }
 
       // Changement de mode
       document.getElementById('mode-btn-3d').addEventListener('click', () => setAppMode('3d'));
       document.getElementById('mode-btn-print').addEventListener('click', () => setAppMode('print'));
 
-      // Capture d'écran PNG
+      // Capture d'écran PNG (compatible macOS & Safari iOS via Blob)
       document.getElementById('btn-screenshot').addEventListener('click', () => {
         try {
-          const dataUrl = renderer.domElement.toDataURL('image/png');
-          const a = document.createElement('a');
-          a.href = dataUrl;
-          a.download = `capture_${state.mode}_${Date.now()}.png`;
-          document.body.appendChild(a);
-          a.click();
-          a.remove();
-          showToast('Capture PNG enregistrée.', 'success');
+          renderer.render(scene, camera);
+          if (renderer.domElement.toBlob) {
+            renderer.domElement.toBlob((blob) => {
+              if (!blob) { showToast('Erreur lors de la capture PNG.', 'error'); return; }
+              downloadBlob(blob, `capture_${state.mode}_${Date.now()}.png`);
+              showToast('Capture PNG enregistrée.', 'success');
+            }, 'image/png');
+          } else {
+            const dataUrl = renderer.domElement.toDataURL('image/png');
+            const a = document.createElement('a');
+            a.href = dataUrl;
+            a.download = `capture_${state.mode}_${Date.now()}.png`;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            showToast('Capture PNG enregistrée.', 'success');
+          }
         } catch (err) {
           showToast('Erreur lors de la capture PNG.', 'error');
         }
@@ -3648,7 +4369,10 @@ ${buildItemsParts.join('\n')}
 
       // Vues anatomiques de référence
       document.querySelectorAll('.btn-view').forEach(btn => {
-        btn.addEventListener('click', () => fitCameraToModel(btn.dataset.view));
+        btn.addEventListener('click', () => {
+          fitCameraToModel(btn.dataset.view);
+          if (isMobileViewport()) setSheetState('closed');
+        });
       });
 
       // Flèches de rotations standardisées sur la visualisation (clic + aperçu 3D au survol)
@@ -3670,20 +4394,88 @@ ${buildItemsParts.join('\n')}
         btn.addEventListener('click', resetStandardRotation);
       });
 
-      const toggleRotArrowsBtn = document.getElementById('btn-toggle-rot-arrows');
-      toggleRotArrowsBtn.addEventListener('click', () => {
-        state.showRotArrows = !state.showRotArrows;
-        updateRotArrowsVisibility();
-        toggleRotArrowsBtn.className = state.showRotArrows
-          ? 'px-2 py-1 rounded-lg text-[11px] font-medium bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 flex items-center gap-1 transition-colors'
-          : 'px-2 py-1 rounded-lg text-[11px] font-medium text-slate-300 hover:bg-slate-800 border border-transparent flex items-center gap-1 transition-colors';
-      });
+      function updateRotArrowsButtonsUI() {
+        const desktopBtn = document.getElementById('btn-toggle-rot-arrows');
+        const mobileBtn = document.getElementById('btn-mobile-toggle-rot-arrows');
+        if (desktopBtn) {
+          desktopBtn.className = state.showRotArrows
+            ? 'shrink-0 px-2 py-1 rounded-lg text-[11px] font-medium bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 flex items-center gap-1 transition-colors'
+            : 'shrink-0 px-2 py-1 rounded-lg text-[11px] font-medium text-slate-300 hover:bg-slate-800 border border-transparent flex items-center gap-1 transition-colors';
+        }
+        if (mobileBtn) {
+          mobileBtn.className = state.showRotArrows
+            ? 'py-2 px-2.5 rounded-lg bg-cyan-500/20 border border-cyan-500/45 text-xs font-semibold text-cyan-300 flex items-center justify-center gap-1.5 transition-colors'
+            : 'py-2 px-2.5 rounded-lg bg-obs-900 border border-slate-700/80 text-xs font-medium text-slate-200 flex items-center justify-center gap-1.5 transition-colors';
+        }
+      }
 
-      // Règle 3D & Sélection directe par clic sur la représentation 3D
+      const toggleRotArrowsBtn = document.getElementById('btn-toggle-rot-arrows');
+      if (toggleRotArrowsBtn) {
+        toggleRotArrowsBtn.addEventListener('click', () => {
+          state.showRotArrows = !state.showRotArrows;
+          updateRotArrowsVisibility();
+          updateRotArrowsButtonsUI();
+        });
+      }
+
+      const mobileToggleRotArrowsBtn = document.getElementById('btn-mobile-toggle-rot-arrows');
+      if (mobileToggleRotArrowsBtn) {
+        mobileToggleRotArrowsBtn.addEventListener('click', () => {
+          state.showRotArrows = !state.showRotArrows;
+          updateRotArrowsVisibility();
+          updateRotArrowsButtonsUI();
+          if (isMobileViewport()) setSheetState('closed');
+        });
+      }
+
+      // Règle 3D & Sélection directe par clic / tap sur la représentation 3D (ignore les gestes multi-doigts)
       document.getElementById('btn-ruler-mode').addEventListener('click', () => toggleRulerMode());
+      const mobileRulerBtn = document.getElementById('btn-mobile-ruler-mode');
+      if (mobileRulerBtn) {
+        mobileRulerBtn.addEventListener('click', () => {
+          toggleRulerMode();
+          if (isMobileViewport()) setSheetState('closed');
+        });
+      }
       document.getElementById('btn-clear-ruler').addEventListener('click', clearRuler);
 
       document.getElementById('btn-selected-deselect').addEventListener('click', () => selectStructure(null));
+
+      // Contrôle direct de la transparence depuis le bandeau HUD au clic sur une structure 3D
+      const selectedHudOpacity = document.getElementById('selected-hud-opacity');
+      if (selectedHudOpacity) {
+        selectedHudOpacity.addEventListener('input', () => {
+          const s = state.structures.find(item => item.id === state.selectedId);
+          if (!s) return;
+          const pct = parseInt(selectedHudOpacity.value, 10) || 0;
+          setStructureOpacity(s, pct / 100);
+          syncSidebarOpacityControl(s.id, pct);
+        });
+      }
+      document.querySelectorAll('.btn-hud-op').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const s = state.structures.find(item => item.id === state.selectedId);
+          if (!s) return;
+          const pct = parseInt(btn.dataset.hudOp, 10) || 0;
+          setStructureOpacity(s, pct / 100);
+          syncSidebarOpacityControl(s.id, pct);
+        });
+      });
+      const btnSelectedVis = document.getElementById('btn-selected-vis');
+      if (btnSelectedVis) {
+        btnSelectedVis.addEventListener('click', () => {
+          const s = state.structures.find(item => item.id === state.selectedId);
+          if (!s) return;
+          s.visible = !s.visible;
+          s.mesh.visible = s.visible;
+          if (!s.visible && state.soloId === s.id) state.soloId = null;
+          rebuildStencil3DAssets();
+          refreshStructuresUI();
+          refreshPrintDiagnostics();
+          updateSelectedRegionHUD();
+        });
+      }
+
       document.getElementById('btn-selected-solo').addEventListener('click', () => {
         if (state.selectedId === null) return;
         const targetId = state.selectedId;
@@ -3704,12 +4496,26 @@ ${buildItemsParts.join('\n')}
       });
 
       let downPos = { x: 0, y: 0 };
+      let multiTouchOccurred = false;
+      const activeCanvasPointers = new Set();
+
       renderer.domElement.addEventListener('pointerdown', (e) => {
-        downPos = { x: e.clientX, y: e.clientY };
+        activeCanvasPointers.add(e.pointerId);
+        if (activeCanvasPointers.size > 1) {
+          multiTouchOccurred = true;
+        } else {
+          multiTouchOccurred = false;
+          downPos = { x: e.clientX, y: e.clientY };
+        }
       });
       renderer.domElement.addEventListener('pointerup', (e) => {
+        const wasSingle = !multiTouchOccurred && activeCanvasPointers.size <= 1;
+        activeCanvasPointers.delete(e.pointerId);
+        if (activeCanvasPointers.size === 0) multiTouchOccurred = false;
+        if (!wasSingle) return;
+
         const distMoved = Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y);
-        if (distMoved < 5) {
+        if (distMoved < (isTouchDevice ? 10 : 5)) {
           if (state.rulerActive) {
             handleRulerClick(e);
           } else {
@@ -3717,9 +4523,13 @@ ${buildItemsParts.join('\n')}
           }
         }
       });
+      renderer.domElement.addEventListener('pointercancel', (e) => {
+        activeCanvasPointers.delete(e.pointerId);
+        if (activeCanvasPointers.size === 0) multiTouchOccurred = false;
+      });
 
       // =======================================================================
-      // 13bis. MANIPULATION DIRECTE DE LA PIÈCE À LA SOURIS (VUE IMPRESSION 3D)
+      // 13bis. MANIPULATION DIRECTE DE LA PIÈCE (SOURIS macOS & TACTILE iOS)
       // =======================================================================
       const printDrag = {
         active: false,
@@ -3754,12 +4564,23 @@ ${buildItemsParts.join('\n')}
       }
 
       // Phase capture (true) pour intercepter le glisser sur la pièce AVANT OrbitControls
+      // Sur iPhone/iPad, un 2e doigt libère immédiatement la pièce pour le zoom/pan caméra
+      const printActivePointers = new Set();
+
       renderer.domElement.addEventListener('pointerdown', (e) => {
+        printActivePointers.add(e.pointerId);
+        if (printActivePointers.size > 1) {
+          if (printDrag.active) {
+            endPrintDrag(null);
+          }
+          return;
+        }
+
         if (state.mode !== 'print' || state.rulerActive || state.printManipMode === 'camera') return;
-        if (e.button !== 0 || state.structures.length === 0) return;
+        if ((e.pointerType === 'mouse' && e.button !== 0) || state.structures.length === 0) return;
 
         const hit = raycastVisibleModel(e.clientX, e.clientY);
-        if (!hit) return; // Clic en dehors de la pièce → OrbitControls gère la caméra normalement
+        if (!hit) return; // Clic/tap en dehors de la pièce → OrbitControls gère la caméra normalement
 
         e.stopImmediatePropagation();
         controls.enabled = false;
@@ -3879,6 +4700,7 @@ ${buildItemsParts.join('\n')}
       });
 
       function endPrintDrag(e) {
+        if (e && e.pointerId !== undefined) printActivePointers.delete(e.pointerId);
         if (!printDrag.active) return;
         const wasMoved = printDrag.moved;
         const pId = printDrag.pointerId;
@@ -3902,6 +4724,7 @@ ${buildItemsParts.join('\n')}
 
       // Plans de coupe 3D (Mode Scanner : Z Bas->Haut, Y Ant->Post, X Droite->Gauche)
       function setClipAxisValue(axis, newVal) {
+        state.mobileScannerAxis = axis;
         const minV = state.worldBounds.min[axis];
         const maxV = state.worldBounds.max[axis];
         const clamped = Math.max(minV, Math.min(maxV, newVal));
@@ -3980,7 +4803,45 @@ ${buildItemsParts.join('\n')}
       });
 
       document.getElementById('btn-snap-bed').addEventListener('click', () => snapModelToBed(false, true));
-      document.getElementById('btn-hud-snap-bed').addEventListener('click', () => snapModelToBed(false, true));
+      const btnHudSnapBed = document.getElementById('btn-hud-snap-bed');
+      if (btnHudSnapBed) btnHudSnapBed.addEventListener('click', () => snapModelToBed(false, true));
+
+      // Contrôles du plateau virtuel (affichage, préréglages imprimantes, dimensions X/Y/Z)
+      const toggleBuildVolEl = document.getElementById('toggle-build-vol');
+      const bedPresetSelectEl = document.getElementById('bed-preset-select');
+      const bedXEl = document.getElementById('bed-x');
+      const bedYEl = document.getElementById('bed-y');
+      const bedZEl = document.getElementById('bed-z');
+
+      if (toggleBuildVolEl) {
+        toggleBuildVolEl.addEventListener('change', () => {
+          state.showBed = toggleBuildVolEl.checked;
+          bedGroup.visible = (state.mode === 'print' && state.showBed);
+        });
+      }
+      if (bedPresetSelectEl) {
+        bedPresetSelectEl.addEventListener('change', () => {
+          const [bx, by, bz] = bedPresetSelectEl.value.split(',').map(Number);
+          if (bx && by && bz) {
+            state.bedSize = { x: bx, y: by, z: bz };
+            bedXEl.value = String(bx);
+            bedYEl.value = String(by);
+            bedZEl.value = String(bz);
+            rebuildBedVisuals();
+            refreshPrintDiagnostics();
+          }
+        });
+      }
+      [bedXEl, bedYEl, bedZEl].forEach(el => {
+        if (!el) return;
+        el.addEventListener('change', () => {
+          state.bedSize.x = Math.max(50, Math.min(1000, parseFloat(bedXEl.value) || 256));
+          state.bedSize.y = Math.max(50, Math.min(1000, parseFloat(bedYEl.value) || 256));
+          state.bedSize.z = Math.max(50, Math.min(1000, parseFloat(bedZEl.value) || 256));
+          rebuildBedVisuals();
+          refreshPrintDiagnostics();
+        });
+      });
 
       document.querySelectorAll('.btn-print-tool, .btn-print-tool-hud').forEach(btn => {
         btn.addEventListener('click', () => setPrintManipMode(btn.dataset.printTool));
@@ -4232,18 +5093,22 @@ ${buildItemsParts.join('\n')}
           btn.setAttribute('aria-expanded', willExpand ? 'true' : 'false');
           const chevron = btn.querySelector('.collapse-chevron');
           if (chevron) chevron.classList.toggle('rotate-180', willExpand);
-          if (willExpand && targetId === 'lighting-body') {
-            updateLightSpherePreview();
-          }
         });
       });
 
-      // Redimensionnement de la fenêtre
+      // Redimensionnement de la fenêtre + gestion barre d'adresse & rotation Safari iOS
       window.addEventListener('resize', onWindowResize);
+      window.addEventListener('orientationchange', () => setTimeout(onWindowResize, 150));
+      if (window.visualViewport) {
+        window.visualViewport.addEventListener('resize', () => setTimeout(onWindowResize, 60));
+      }
 
       // Démarrage sécurisé de la scène et de la boucle d'animation
       function startApp() {
         try {
+          applyPlatformAdaptations();
+          updateSmoothControlsUI();
+          updateEmptySceneGrid();
           rebuildBedVisuals();
           onWindowResize();
           animate();
